@@ -1,0 +1,4 @@
+include LICENSE CITATION.cff CHANGELOG.md METHOD.md CLAIM.md README.md CMakeLists.txt
+recursive-include src/littoral/_native *.hpp *.cpp
+recursive-include tests *.py
+global-exclude _littoral _littoral_gcc _littoral_clang _littoral.digest *.pyc __pycache__

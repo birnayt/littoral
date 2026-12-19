@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.so
+*.dylib
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+src/littoral/_littoral
+src/littoral/_littoral_gcc
+src/littoral/_littoral_clang
+src/littoral/_littoral.digest

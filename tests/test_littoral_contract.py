@@ -1,0 +1,596 @@
+"""Self-contained differential, invariance, and hostile-contract tests for LITTORAL."""
+from __future__ import annotations
+
+import gzip
+import os
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import littoral
+from littoral import reference as ref
+
+RC_MAP = str.maketrans("ACGTacgtNn", "TGCAtgcaNn")
+
+
+def revcomp(s: str) -> str:
+    return s.translate(RC_MAP)[::-1]
+
+
+def make_random_genome(length: int, seed: int, gc: float = 0.5) -> str:
+    rng = random.Random(seed)
+    p_at = (1.0 - gc) / 2.0
+    p_gc = gc / 2.0
+    return "".join(rng.choices("ACGT", weights=[p_at, p_gc, p_gc, p_at], k=length))
+
+
+def mutate_seq(seq: str, rate: float, seed: int) -> str:
+    rng = random.Random(seed)
+    out = list(seq)
+    for i, ch in enumerate(out):
+        if rng.random() < rate:
+            out[i] = rng.choice([b for b in "ACGT" if b != ch])
+    return "".join(out)
+
+
+def sample_reads(seq: str, n_reads: int, rlen: int, seed: int, err: float = 0.002, prefix: str = "r"):
+    rng = random.Random(seed)
+    recs = []
+    for i in range(n_reads):
+        pos = rng.randrange(0, len(seq) - rlen)
+        s = mutate_seq(seq[pos : pos + rlen], err, seed * 100000 + i)
+        if i % 2 == 1:
+            s = revcomp(s)
+        recs.append((f"@{prefix}_{i}", s, "I" * rlen))
+    return recs
+
+
+def write_fq_gz(path: Path, recs) -> None:
+    with gzip.open(path, "wt") as f:
+        for h, s, q in recs:
+            f.write(f"{h}\n{s}\n+\n{q}\n")
+
+
+@pytest.fixture(scope="module")
+def mini_index(tmp_path_factory: pytest.TempPathFactory):
+    td = tmp_path_factory.mktemp("lit_mini")
+    g1 = make_random_genome(120_000, seed=11, gc=0.50)
+    g2 = make_random_genome(120_000, seed=22, gc=0.38)
+    g3 = make_random_genome(120_000, seed=33, gc=0.62)
+    host = make_random_genome(200_000, seed=44, gc=0.41)
+    amr1 = make_random_genome(1_200, seed=55, gc=0.52).lower()
+    amr2 = make_random_genome(1_200, seed=66, gc=0.45).lower()
+
+    for name, seq in [("g1.fa", g1), ("g2.fa", g2), ("g3.fa", g3)]:
+        (td / name).write_text(f">{name}\n{seq}\n")
+    with gzip.open(td / "host.fa.gz", "wt") as f:
+        f.write(f">host_chr1\n{host}\n")
+    (td / "amr.fa").write_text(
+        f">WP_001|NT_001|1|1|blaTEST-1|blaTEST|beta_lactamase\n{amr1}\n"
+        f">WP_002|NT_002|1|1|tetTEST-1|tetTEST|tetracycline\n{amr2}\n"
+    )
+    (td / "genomes.tsv").write_text(
+        "genome_id\tpath\ttaxid\tspecies_taxid\tgenus_taxid\tfamily_taxid\tgroup\tgenome_bp\torganism_name\n"
+        f"sp_alpha\t{td/'g1.fa'}\t1001\t1001\t100\t10\tbacteria\t{len(g1)}\tAlpha testus\n"
+        f"sp_beta\t{td/'g2.fa'}\t1002\t1002\t200\t20\tbacteria\t{len(g2)}\tBeta testus\n"
+        f"sp_gamma\t{td/'g3.fa'}\t1003\t1003\t300\t30\tviral\t{len(g3)}\tGamma virus\n"
+    )
+    (td / "taxonomy.tsv").write_text(
+        "taxid\tparent_taxid\trank\tname\n"
+        "1\t1\tno rank\troot\n"
+        "2\t1\tdomain\tBacteria\n"
+        "10\t2\tfamily\tAlphaceae\n"
+        "20\t2\tfamily\tBetaceae\n"
+        "30\t2\tfamily\tGammaviridae\n"
+        "100\t10\tgenus\tAlpha\n"
+        "200\t20\tgenus\tBeta\n"
+        "300\t30\tgenus\tGamma\n"
+        "1001\t100\tspecies\tAlpha testus\n"
+        "1002\t200\tspecies\tBeta testus\n"
+        "1003\t300\tspecies\tGamma virus\n"
+    )
+    idx = td / "mini.lit"
+    littoral.build_index(
+        td / "genomes.tsv", td / "taxonomy.tsv", idx,
+        host=td / "host.fa.gz", amr=td / "amr.fa", threads=2,
+    )
+    return {"dir": td, "idx": idx, "g1": g1, "g2": g2, "g3": g3, "host": host, "amr1": amr1}
+
+
+def test_version_and_cli_help():
+    assert littoral.__version__ == "0.1.0"
+    p = subprocess.run([sys.executable, "-m", "littoral.cli", "--version"], capture_output=True, text=True)
+    assert p.returncode == 0
+    assert "0.1.0" in p.stdout
+
+
+def test_reference_twin_math():
+    eu, var = ref.occupancy_moments(50.0, 500)
+    assert abs(eu - 500.0 * (1.0 - (1.0 - 1.0 / 500.0) ** 50.0)) < 1e-12
+    assert var > 0.0
+    assert abs(ref.estimate_ani_from_containment(0.96 ** 23, 23, 0.0) - 0.96) < 1e-12
+    assert ref.unbiased_trimer_simpson("A" * 150) == 1.0
+    assert ref.bh_fdr([0.001, 0.04, 0.03, 0.5]) == [0.004, 0.05333333333333334, 0.05333333333333334, 0.5]
+    em = ref.em_abundance([[(0, 1.0)], [(0, 1.0), (1, 1.0)], [(1, 1.0)]], [1000.0, 1000.0])
+    assert em["converged"] and abs(em["seq_abund"][0] - 0.5) < 1e-6
+
+
+def test_detection_host_depletion_amr_and_invariance(mini_index, tmp_path: Path):
+    idx = mini_index["idx"]
+    reads = (
+        sample_reads(mini_index["host"], 2000, 150, seed=1, prefix="h")
+        + sample_reads(mini_index["g1"], 300, 150, seed=2, prefix="a")
+        + sample_reads(mini_index["g2"], 100, 150, seed=3, prefix="b")
+        + sample_reads(mini_index["amr1"], 80, 150, seed=4, prefix="amr")
+    )
+    fq = tmp_path / "mix.fq.gz"
+    write_fq_gz(fq, reads)
+
+    od1 = tmp_path / "out_t1"
+    od4 = tmp_path / "out_t4"
+    sm1 = littoral.classify(idx, fq, od1, threads=1, emit_unclassified=True)
+    sm4 = littoral.profile(idx, fq, od4, threads=4)
+
+    assert sm1["n_reads_input"] == len(reads)
+    assert (
+        sm1["n_reads_host"] + sm1["n_reads_low_complexity"]
+        + sm1["n_reads_microbial"] + sm1["n_reads_unclassified"]
+        == sm1["n_reads_input"]
+    )
+    assert sm1["n_reads_host"] >= 1950
+    assert sm1["em_converged"] is True
+    assert sm1["nan_count"] == 0 and sm1["inf_count"] == 0
+
+    for fn in ("species.tsv", "strains.tsv", "taxonomy.tsv", "amr.tsv"):
+        assert (od1 / fn).read_bytes() == (od4 / fn).read_bytes()
+
+    sp_lines = (od1 / "species.tsv").read_text().splitlines()
+    called = {ln.split("\t")[0]: float(ln.split("\t")[3]) for ln in sp_lines[1:] if ln.split("\t")[2] == "1"}
+    assert set(called.keys()) == {"1001", "1002"}
+    assert abs(called["1001"] - 0.75) < 0.08
+    assert abs(called["1002"] - 0.25) < 0.08
+    assert abs(sum(called.values()) - 1.0) < 1e-4
+
+    amr_lines = (od1 / "amr.tsv").read_text().splitlines()
+    amr_called = [ln.split("\t")[1] for ln in amr_lines[1:] if ln.split("\t")[2] == "1"]
+    assert "blaTEST-1" in amr_called
+    assert "tetTEST-1" not in amr_called
+    assert (od1 / "reads.tsv").is_file()
+    assert (od1 / "unclassified.fastq.gz").is_file()
+
+    rng = random.Random(999)
+    shuf = list(reads)
+    rng.shuffle(shuf)
+    fq_p = tmp_path / "perm.fq.gz"
+    write_fq_gz(fq_p, shuf)
+    od_p = tmp_path / "out_perm"
+    littoral.profile(idx, fq_p, od_p, threads=2)
+    called_p = {
+        ln.split("\t")[0]: float(ln.split("\t")[3])
+        for ln in (od_p / "species.tsv").read_text().splitlines()[1:]
+        if ln.split("\t")[2] == "1"
+    }
+    assert set(called_p) == set(called)
+    assert max(abs(called_p[k] - called[k]) for k in called) < 1e-8
+
+    fq_rc = tmp_path / "rc.fq.gz"
+    write_fq_gz(fq_rc, [(h, revcomp(s), q[::-1]) for h, s, q in reads])
+    od_rc = tmp_path / "out_rc"
+    littoral.profile(idx, fq_rc, od_rc, threads=2)
+    called_rc = {
+        ln.split("\t")[0]: float(ln.split("\t")[3])
+        for ln in (od_rc / "species.tsv").read_text().splitlines()[1:]
+        if ln.split("\t")[2] == "1"
+    }
+    assert set(called_rc) == set(called)
+    assert max(abs(called_rc[k] - called[k]) for k in called) < 1e-8
+
+
+def test_nulls_traps_and_lso_ascent(mini_index, tmp_path: Path):
+    idx = mini_index["idx"]
+    rng = random.Random(7)
+    rand_fq = tmp_path / "rand.fq.gz"
+    write_fq_gz(rand_fq, [(f"@r{i}", "".join(rng.choices("ACGT", k=150)), "I" * 150) for i in range(1000)])
+    assert littoral.profile(idx, rand_fq, tmp_path / "o_rand")["n_called_species"] == 0
+
+    dup_fq = tmp_path / "dup.fq.gz"
+    frag = mini_index["g1"][10000:10150]
+    write_fq_gz(dup_fq, [(f"@d{i}", frag, "I" * 150) for i in range(1000)])
+    assert littoral.profile(idx, dup_fq, tmp_path / "o_dup")["n_called_species"] == 0
+
+    isl_fq = tmp_path / "isl.fq.gz"
+    island = mini_index["g1"][50000:51200]
+    write_fq_gz(isl_fq, sample_reads(island, 500, 150, seed=8, prefix="isl"))
+    assert littoral.profile(idx, isl_fq, tmp_path / "o_isl")["n_called_species"] == 0
+
+    host_fq = tmp_path / "host.fq.gz"
+    write_fq_gz(host_fq, sample_reads(mini_index["host"], 2000, 150, seed=9, prefix="h"))
+    sm_h = littoral.profile(idx, host_fq, tmp_path / "o_host")
+    assert sm_h["n_called_species"] == 0 and sm_h["n_called_amr"] == 0
+
+    div_g1 = mutate_seq(mini_index["g1"], 0.10, seed=1234)
+    div_fq = tmp_path / "div.fq.gz"
+    write_fq_gz(div_fq, sample_reads(div_g1, 8000, 150, seed=12, err=0.001, prefix="div"))
+    sm_d = littoral.profile(idx, div_fq, tmp_path / "o_div")
+    assert sm_d["n_called_species"] == 0
+    assert sm_d["n_called_genera"] >= 1
+
+
+def test_hostile_contract_exit_codes(mini_index, tmp_path: Path):
+    bin_p = str(littoral.get_binary())
+    idx = str(mini_index["idx"])
+    empty = tmp_path / "empty.fq.gz"
+    write_fq_gz(empty, [])
+
+    r = subprocess.run([bin_p, "profile", "--index", str(tmp_path / "nope.lit"), "--r1", str(empty), "--out-dir", str(tmp_path / "o1")])
+    assert r.returncode == 2
+
+    r = subprocess.run([bin_p, "profile", "--index", idx, "--r1", str(empty), "--out-dir", str(tmp_path / "o2"), "--min-reads", "1"])
+    assert r.returncode == 2
+
+    raw = gzip.compress(b"@r1\n" + b"ACGT" * 40 + b"\n+\n" + b"I" * 160 + b"\n")
+    trunc = tmp_path / "trunc.fq.gz"
+    trunc.write_bytes(raw[: len(raw) // 2])
+    r = subprocess.run([bin_p, "profile", "--index", idx, "--r1", str(trunc), "--out-dir", str(tmp_path / "o3")])
+    assert r.returncode == 2
+
+    victim = tmp_path / "victim.txt"
+    victim.write_text("KEEP_ME")
+    od_s = tmp_path / "o_sym"
+    od_s.mkdir()
+    os.symlink(victim, od_s / "species.tsv")
+    r = subprocess.run([bin_p, "profile", "--index", idx, "--r1", str(empty), "--out-dir", str(od_s)])
+    assert r.returncode == 3
+    assert victim.read_text() == "KEEP_ME"
+
+    bad = tmp_path / "bad.fq"
+    bad.write_text("@r1\nACGTACGT\n+\nIIII\n")
+    r = subprocess.run([bin_p, "profile", "--index", idx, "--r1", str(bad), "--out-dir", str(tmp_path / "o4")])
+    assert r.returncode == 2
+
+
+def test_corrupt_index_body_and_symlink_ancestor(mini_index, tmp_path: Path):
+    bin_p = str(littoral.get_binary())
+    real_parent = tmp_path / "real_parent"
+    real_parent.mkdir()
+    sym_parent = tmp_path / "sym_parent"
+    os.symlink(real_parent, sym_parent)
+    # Symlinked ancestor directory (e.g. /tmp -> /private/tmp on macOS) MUST succeed
+    sub_idx = sym_parent / "nested" / "anc.lit"
+    r = subprocess.run([
+        bin_p, "build",
+        "--manifest", str(mini_index["dir"] / "genomes.tsv"),
+        "--taxonomy", str(mini_index["dir"] / "taxonomy.tsv"),
+        "--out", str(sub_idx), "--threads", "2",
+    ], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+    fq = tmp_path / "reads.fq.gz"
+    write_fq_gz(fq, [("@r0\twith_tab", mini_index["g1"][1000:1150], "I" * 150)])
+    od = sym_parent / "nested_out" / "run"
+    rp = subprocess.run([bin_p, "profile", "--index", str(sub_idx), "--r1", str(fq), "--out-dir", str(od), "--emit-reads"], capture_output=True, text=True)
+    assert rp.returncode == 0, rp.stderr
+    # Tab in read header must be sanitized so reads.tsv stays 5 columns
+    rline = (od / "reads.tsv").read_text().splitlines()[1]
+    assert len(rline.split("\t")) == 5
+
+    # Leaf symlink must still exit 3
+    leaf_sym = tmp_path / "leaf_out"
+    os.symlink(real_parent, leaf_sym)
+    rl = subprocess.run([bin_p, "profile", "--index", str(sub_idx), "--r1", str(fq), "--out-dir", str(leaf_sym)])
+    assert rl.returncode == 3
+
+    # Zero-byte .fq.gz must exit 2
+    zb = tmp_path / "zero.fq.gz"
+    zb.write_bytes(b"")
+    rz = subprocess.run([bin_p, "profile", "--index", str(sub_idx), "--r1", str(zb), "--out-dir", str(tmp_path / "oz")])
+    assert rz.returncode == 2
+
+    # Mid-file corruption (4 KB 0xFF + random 64-byte flips) must exit 2 (never 0 or SIGSEGV)
+    raw = sub_idx.read_bytes()
+    c_ff = tmp_path / "c_ff.lit"
+    ba = bytearray(raw)
+    mid = len(ba) // 2
+    ba[mid : mid + 4096] = b"\xff" * 4096
+    c_ff.write_bytes(ba)
+    assert subprocess.run([bin_p, "profile", "--index", str(c_ff), "--r1", str(fq), "--out-dir", str(tmp_path / "off")]).returncode == 2
+
+    rng = random.Random(2026)
+    for k in range(10):
+        ba = bytearray(raw)
+        pos = rng.randrange(0, len(ba) - 64)
+        for j in range(64):
+            ba[pos + j] ^= 0xA5
+        ck = tmp_path / "c_rand.lit"
+        ck.write_bytes(ba)
+        assert subprocess.run([bin_p, "profile", "--index", str(ck), "--r1", str(fq), "--out-dir", str(tmp_path / f"or_{k}")]).returncode == 2
+
+
+def test_many_near_identical_strains_last_strain_called(tmp_path: Path):
+    bin_p = str(littoral.get_binary())
+    for n_strains, core_len, priv_len in [(40, 60_000, 5_000), (600, 18_000, 1_500)]:
+        td = tmp_path / f"n_{n_strains}"
+        td.mkdir()
+        rng = random.Random(500 + n_strains)
+        core = "".join(rng.choices("ACGT", k=core_len))
+        mlines = ["genome_id\tpath\ttaxid\tspecies_taxid\tgenus_taxid\tfamily_taxid\tgroup\tgenome_bp\torganism_name"]
+        last_seq = ""
+        for i in range(n_strains):
+            priv = "".join(rng.choices("ACGT", k=priv_len))
+            seq = core + priv
+            fp = td / f"s_{i:04d}.fa"
+            fp.write_text(f">c\n{seq}\n")
+            mlines.append(f"s_{i:04d}\t{fp}\t{20000 + i}\t2000\t200\t20\tbacteria\t{len(seq)}\tPan testus")
+            last_seq = seq
+        (td / "m.tsv").write_text("\n".join(mlines) + "\n")
+        tlines = ["taxid\tparent_taxid\trank\tname", "1\t1\tno rank\troot", "20\t1\tfamily\tPanaceae", "200\t20\tgenus\tPan", "2000\t200\tspecies\tPan testus"]
+        for i in range(n_strains):
+            tlines.append(f"{20000 + i}\t2000\tstrain\tPan {i}")
+        (td / "t.tsv").write_text("\n".join(tlines) + "\n")
+        idx = td / "idx.lit"
+        subprocess.run([bin_p, "build", "--manifest", str(td / "m.tsv"), "--taxonomy", str(td / "t.tsv"), "--out", str(idx), "--threads", "2"], check=True)
+        fq = td / "r.fq.gz"
+        write_fq_gz(fq, sample_reads(last_seq, 1000, 150, seed=77, err=0.0, prefix="p"))
+        sm = littoral.profile(idx, fq, td / "out", threads=2)
+        assert sm["n_called_species"] == 1
+        assert sm["n_reads_unclassified"] == 0
+        if n_strains > 512:
+            sp_row = [ln.split("\t") for ln in (td / "out/species.tsv").read_text().splitlines()[1:] if ln.split("\t")[2] == "1"][0]
+            assert sp_row[-1] == "unresolved"
+            st_called = [ln for ln in (td / "out/strains.tsv").read_text().splitlines()[1:] if ln.split("\t")[3] == "1"]
+            assert sm["n_called_strains"] == 0
+            assert len(st_called) == 0
+
+
+def test_differential_cpp_vs_reference_open_syncmers(tmp_path: Path):
+    import shutil
+    cxx = os.environ.get("CXX") or shutil.which("g++") or shutil.which("c++") or shutil.which("clang++")
+    if not cxx:
+        pytest.fail("No C++ compiler available on PATH")
+    nat = Path(littoral.__file__).resolve().parent / "_native"
+    harness = tmp_path / "diff.cpp"
+    harness.write_text(
+        '#include "types.hpp"\n#include <iostream>\n#include <utility>\n#include <vector>\n'
+        'int main(){\n  std::string s;\n  while(std::getline(std::cin,s)){\n'
+        '    std::vector<std::pair<uint32_t,uint64_t>> v;\n'
+        '    litd::extract_open_syncmers(s.data(),s.size(),[&](uint32_t p,bool,uint64_t h){v.emplace_back(p,h);});\n'
+        '    std::cout<<v.size(); for(auto& x:v) std::cout<<" "<<x.first<<":"<<x.second; std::cout<<"\\n";\n  }\n}\n'
+    )
+    exe = tmp_path / "diff"
+    prefix = os.environ.get("CONDA_PREFIX") or sys.prefix
+    cmd = [cxx, "-std=c++20", "-O2", "-I", str(nat)]
+    if (Path(prefix) / "include").is_dir():
+        cmd += ["-I", str(Path(prefix) / "include")]
+    cmd += [str(harness)]
+    if (Path(prefix) / "lib").is_dir():
+        cmd += ["-L", str(Path(prefix) / "lib"), f"-Wl,-rpath,{Path(prefix) / 'lib'}"]
+    cmd += ["-lz", "-o", str(exe)]
+    subprocess.run(cmd, check=True, capture_output=True)
+    rng = random.Random(314)
+    seqs = ["".join(rng.choices("ACGT", k=2000)), "ACGTACGTCT" * 200, "ACGT" * 200, "".join(rng.choices("ACGTNacgt", k=400))]
+    out = subprocess.run([str(exe)], input="\n".join(seqs) + "\n", text=True, capture_output=True, check=True).stdout.splitlines()
+    for s, ln in zip(seqs, out):
+        toks = ln.split()[1:]
+        cpp = [(int(t.split(":")[0]), int(t.split(":")[1])) for t in toks]
+        assert cpp == ref.open_syncmers(s, 23, 15, 4)
+
+
+def test_strict_line_reader_reuse_regression(tmp_path: Path):
+    import shutil
+    cxx = os.environ.get("CXX") or shutil.which("g++") or shutil.which("c++") or shutil.which("clang++")
+    if not cxx:
+        pytest.fail("No C++ compiler available on PATH")
+    nat = Path(littoral.__file__).resolve().parent / "_native"
+    gz_p = tmp_path / "a.gz"
+    pl_p = tmp_path / "b.txt"
+    with gzip.open(gz_p, "wt") as f:
+        f.write("hello_gz\n")
+    pl_p.write_text("hello_plain\n")
+    src = tmp_path / "reuse.cpp"
+    src.write_text(
+        '#include "io_util.hpp"\n#include <cassert>\nint main(int, char** av){\n'
+        '  lit::StrictLineReader lr; std::string e, l;\n'
+        '  assert(lr.open(av[1], e) && lr.getline(l, e) && l=="hello_gz" && !lr.getline(l, e) && lr.ok());\n'
+        '  assert(lr.open(av[2], e) && lr.getline(l, e) && l=="hello_plain" && !lr.getline(l, e) && lr.ok());\n'
+        '  assert(lr.open(av[1], e) && lr.getline(l, e) && l=="hello_gz" && lr.ok());\n}\n'
+    )
+    exe = tmp_path / "reuse"
+    prefix = os.environ.get("CONDA_PREFIX") or sys.prefix
+    cmd = [cxx, "-std=c++20", "-O2", "-I", str(nat)]
+    if (Path(prefix) / "include").is_dir():
+        cmd += ["-I", str(Path(prefix) / "include")]
+    cmd += [str(src)]
+    if (Path(prefix) / "lib").is_dir():
+        cmd += ["-L", str(Path(prefix) / "lib"), f"-Wl,-rpath,{Path(prefix) / 'lib'}"]
+    cmd += ["-lz", "-o", str(exe)]
+    subprocess.run(cmd, check=True, capture_output=True)
+    subprocess.run([str(exe), str(gz_p), str(pl_p)], check=True)
+
+
+def test_clumped_hotspot_conspecific_and_diverged_monotonicity(tmp_path: Path):
+    """Clumped 400 bp hotspot on a 100%-ANI genome stays called at species rank,
+    and a 92%-ANI relative transitions monotonically to genus rank without flipping back."""
+    bin_p = str(littoral.get_binary())
+    g = make_random_genome(150_000, seed=701)
+    mlines = ["genome_id\tpath\ttaxid\tspecies_taxid\tgenus_taxid\tfamily_taxid\tgroup\tgenome_bp\torganism_name"]
+    tlines = ["taxid\tparent_taxid\trank\tname", "1\t1\tno rank\troot", "10\t1\tfamily\tF0", "100\t10\tgenus\tG0", "1001\t100\tspecies\tTarget sp"]
+    (tmp_path / "t.fa").write_text(f">t\n{g}\n")
+    mlines.append(f"t0\t{tmp_path/'t.fa'}\t1001\t1001\t100\t10\tviral\t{len(g)}\tTarget sp")
+    for i in range(10):
+        bg = make_random_genome(200_000, seed=800 + i)
+        fp = tmp_path / f"bg{i}.fa"
+        fp.write_text(f">b\n{bg}\n")
+        mlines.append(f"bg{i}\t{fp}\t{2000+i}\t{2000+i}\t{3000+i}\t{4000+i}\tbacteria\t{len(bg)}\tBg {i}")
+        tlines += [f"{4000+i}\t1\tfamily\tFB{i}", f"{3000+i}\t{4000+i}\tgenus\tGB{i}", f"{2000+i}\t{3000+i}\tspecies\tBg {i}"]
+    (tmp_path / "m.tsv").write_text("\n".join(mlines) + "\n")
+    (tmp_path / "t.tsv").write_text("\n".join(tlines) + "\n")
+    idx = tmp_path / "idx.lit"
+    subprocess.run([bin_p, "build", "--manifest", str(tmp_path / "m.tsv"), "--taxonomy", str(tmp_path / "t.tsv"), "--out", str(idx), "--threads", "4"], check=True)
+
+    called_cnt = 0
+    for rep in range(10):
+        w0 = 10_000 + rep * 7_000
+        recs = sample_reads(g[w0 : w0 + 400], 20, 150, seed=100 + rep, err=0.002, prefix="hs")
+        recs += sample_reads(g, 20, 150, seed=200 + rep, err=0.002, prefix="un")
+        fq = tmp_path / f"cl_{rep}.fq.gz"
+        write_fq_gz(fq, recs)
+        sm = littoral.profile(idx, fq, tmp_path / f"oc_{rep}", threads=4)
+        if sm["n_called_species"] == 1:
+            called_cnt += 1
+    assert called_cnt >= 9, f"Expected >= 9/10 clumped hotspot replicates called, got {called_cnt}/10"
+
+    g_div = mutate_seq(g, 0.08, seed=909)
+    seen_genus = False
+    for nr in (1000, 3000, 20000):
+        fq = tmp_path / f"div_{nr}.fq.gz"
+        write_fq_gz(fq, sample_reads(g_div, nr, 150, seed=300 + nr, err=0.001, prefix="dv"))
+        sm = littoral.profile(idx, fq, tmp_path / f"od_{nr}", threads=4)
+        if sm["n_called_species"] == 0 and sm["n_called_genera"] >= 1:
+            seen_genus = True
+        assert not (seen_genus and sm["n_called_species"] >= 1)
+    assert seen_genus
+
+
+def test_sister_species_core_collapse_and_pe_permutation_byte_exact(tmp_path: Path):
+    """(a) 300 + 300 sister species sharing 92% core trigger cross-species key collapse (> 512);
+    both species must stay called at species rank with unresolved strains (0 misattributed strains).
+    (b) Paired-end read-order permutation produces byte-identical species/strains/taxonomy/amr TSVs."""
+    bin_p = str(littoral.get_binary())
+    # (a) 300 + 300 sister species (each <= 512, combined 600 > 512)
+    sd = tmp_path / "sis"
+    sd.mkdir()
+    core_a = make_random_genome(20_000, seed=11)
+    core_b = mutate_seq(core_a, 0.08, seed=22)  # 92% ANI sister species
+    mlines = ["genome_id\tpath\ttaxid\tspecies_taxid\tgenus_taxid\tfamily_taxid\tgroup\tgenome_bp\torganism_name"]
+    tlines = ["taxid\tparent_taxid\trank\tname", "1\t1\tno rank\troot", "10\t1\tfamily\tF", "100\t10\tgenus\tG", "1001\t100\tspecies\tA sp", "1002\t100\tspecies\tB sp"]
+    last_a = ""
+    for sp, stx, base_tx, core in [("A", 1001, 5000, core_a), ("B", 1002, 9000, core_b)]:
+        for i in range(300):
+            isl = make_random_genome(1_500, seed=base_tx + i)
+            seq = core[:10_000] + isl + core[10_000:]
+            fp = sd / f"{sp}{i:04d}.fa"
+            fp.write_text(f">c\n{seq}\n")
+            mlines.append(f"{sp}{i:04d}\t{fp}\t{base_tx+i}\t{stx}\t100\t10\tbacteria\t{len(seq)}\t{sp} {i}")
+            tlines.append(f"{base_tx+i}\t{stx}\tstrain\t{sp} {i}")
+            if sp == "A":
+                last_a = seq
+    (sd / "m.tsv").write_text("\n".join(mlines) + "\n")
+    (sd / "t.tsv").write_text("\n".join(tlines) + "\n")
+    sidx = sd / "sis.lit"
+    subprocess.run([bin_p, "build", "--manifest", str(sd / "m.tsv"), "--taxonomy", str(sd / "t.tsv"), "--out", str(sidx), "--threads", "4"], check=True)
+    sfq = sd / "a299.fq.gz"
+    write_fq_gz(sfq, sample_reads(last_a, 1500, 150, seed=55, err=0.0, prefix="a"))
+    sm = littoral.profile(sidx, sfq, sd / "out", threads=4)
+    a_rows = [ln.split("\t") for ln in (sd / "out/species.tsv").read_text().splitlines()[1:] if ln.split("\t")[0] == "1001" and ln.split("\t")[2] == "1"]
+    assert len(a_rows) == 1 and a_rows[0][-1] == "unresolved"
+    a_strains = [ln.split("\t") for ln in (sd / "out/strains.tsv").read_text().splitlines()[1:] if ln.split("\t")[1] == "1001" and ln.split("\t")[3] == "1"]
+    assert len(a_strains) == 0
+
+    # (b) Byte-identical PE permutation invariance (1,500 pairs at 97% ANI)
+    pd = tmp_path / "perm"
+    pd.mkdir()
+    g = make_random_genome(400_000, seed=777)
+    gm = mutate_seq(g, 0.03, seed=888)
+    (pd / "g.fa").write_text(f">g\n{g}\n")
+    (pd / "m.tsv").write_text(f"genome_id\tpath\ttaxid\tspecies_taxid\tgenus_taxid\tfamily_taxid\tgroup\tgenome_bp\torganism_name\ng0\t{pd/'g.fa'}\t10\t10\t5\t2\tbacteria\t{len(g)}\tP sp\n")
+    (pd / "t.tsv").write_text("taxid\tparent_taxid\trank\tname\n1\t1\tno rank\troot\n2\t1\tfamily\tF\n5\t2\tgenus\tG\n10\t5\tspecies\tP sp\n")
+    pidx = pd / "p.lit"
+    subprocess.run([bin_p, "build", "--manifest", str(pd / "m.tsv"), "--taxonomy", str(pd / "t.tsv"), "--out", str(pidx), "--threads", "4"], check=True)
+    rng = random.Random(123)
+    rc_t = str.maketrans("ACGT", "TGCA")
+    pairs = []
+    for i in range(1500):
+        pos = rng.randrange(0, len(gm) - 400)
+        r1 = gm[pos : pos + 150]
+        r2 = gm[pos + 250 : pos + 400].translate(rc_t)[::-1]
+        pairs.append((f"@p{i}/1", r1, "I" * 150, f"@p{i}/2", r2, "I" * 150))
+    ref_bytes = {}
+    for s in range(3):
+        ord_p = list(pairs)
+        if s > 0:
+            random.Random(1000 + s).shuffle(ord_p)
+        f1, f2 = pd / f"r1_{s}.fq.gz", pd / f"r2_{s}.fq.gz"
+        write_fq_gz(f1, [(x[0], x[1], x[2]) for x in ord_p])
+        write_fq_gz(f2, [(x[3], x[4], x[5]) for x in ord_p])
+        od = pd / f"o_{s}"
+        littoral.profile(pidx, f1, od, r2=f2, threads=4)
+        for fn in ("species.tsv", "strains.tsv", "taxonomy.tsv", "amr.tsv"):
+            b = (od / fn).read_bytes()
+            if s == 0:
+                ref_bytes[fn] = b
+            else:
+                assert b == ref_bytes[fn], f"Permutation {s} differed in {fn}"
+
+
+def test_multiblock_hotspot_conspecific_called(tmp_path: Path):
+    """100%-identical 2 Mb genome with 5% of 10 kb windows carrying 60% of reads stays called at species rank."""
+    bin_p = str(littoral.get_binary())
+    g = make_random_genome(2_000_000, seed=424)
+    (tmp_path / "g.fa").write_text(f">g\n{g}\n")
+    (tmp_path / "m.tsv").write_text(f"genome_id\tpath\ttaxid\tspecies_taxid\tgenus_taxid\tfamily_taxid\tgroup\tgenome_bp\torganism_name\ng0\t{tmp_path/'g.fa'}\t10\t10\t5\t2\tbacteria\t{len(g)}\tHot sp\n")
+    (tmp_path / "t.tsv").write_text("taxid\tparent_taxid\trank\tname\n1\t1\tno rank\troot\n2\t1\tfamily\tF\n5\t2\tgenus\tG\n10\t5\tspecies\tHot sp\n")
+    idx = tmp_path / "h.lit"
+    subprocess.run([bin_p, "build", "--manifest", str(tmp_path / "m.tsv"), "--taxonomy", str(tmp_path / "t.tsv"), "--out", str(idx), "--threads", "4"], check=True)
+    nw = len(g) // 10_000
+    for nr in (1000, 3000, 20000):
+        rng = random.Random(nr)
+        hot = rng.sample(range(nw), max(1, nw // 20))
+        recs = []
+        n_hot = int(nr * 0.6)
+        for i in range(n_hot):
+            w = rng.choice(hot)
+            p = w * 10_000 + rng.randrange(0, 10_000 - 150)
+            recs.append((f"@h{i}", g[p : p + 150], "I" * 150))
+        for i in range(nr - n_hot):
+            p = rng.randrange(0, len(g) - 150)
+            recs.append((f"@u{i}", g[p : p + 150], "I" * 150))
+        fq = tmp_path / f"hot_{nr}.fq.gz"
+        write_fq_gz(fq, recs)
+        sm = littoral.profile(idx, fq, tmp_path / f"oh_{nr}", threads=4)
+        if nr >= 20000:
+            assert sm["n_called_species"] == 1, f"Dropped multi-block hotspot at n={nr}"
+        else:
+            assert sm["n_called_genera"] >= 1 or sm["n_called_species"] == 1
+
+
+def test_deep_long_read_sketch_compaction_above_16m(tmp_path: Path):
+    """Deep long-read input exceeding 16,000,000 unique sketch events must complete quickly
+    (amortized geometric compaction) and recover all genomes without stalling."""
+    import time
+    bin_p = str(littoral.get_binary())
+    n_gen, g_len = 12, 100_000
+    mlines = ["genome_id\tpath\ttaxid\tspecies_taxid\tgenus_taxid\tfamily_taxid\tgroup\tgenome_bp\torganism_name"]
+    tlines = ["taxid\tparent_taxid\trank\tname", "1\t1\tno rank\troot", "10\t1\tfamily\tF", "100\t10\tgenus\tG"]
+    seqs = []
+    for i in range(n_gen):
+        s = make_random_genome(g_len, seed=1200 + i)
+        seqs.append(s)
+        fp = tmp_path / f"g{i}.fa"
+        fp.write_text(f">g{i}\n{s}\n")
+        tid = 1000 + i
+        mlines.append(f"g{i}\t{fp}\t{tid}\t{tid}\t100\t10\tviral\t{g_len}\tDeep sp {i}")
+        tlines.append(f"{tid}\t100\tspecies\tDeep sp {i}")
+    (tmp_path / "m.tsv").write_text("\n".join(mlines) + "\n")
+    (tmp_path / "t.tsv").write_text("\n".join(tlines) + "\n")
+    idx = tmp_path / "deep.lit"
+    subprocess.run([bin_p, "build", "--manifest", str(tmp_path / "m.tsv"), "--taxonomy", str(tmp_path / "t.tsv"), "--out", str(idx), "--threads", "8"], check=True)
+
+    # 600x per genome with 5-10 kb reads (6,000 reads/genome * 12 = 72,000 reads -> ~21M unique sketch events)
+    rng = random.Random(42)
+    fa = tmp_path / "deep_reads.fa"
+    with open(fa, "w") as f:
+        for i, s in enumerate(seqs):
+            buf = []
+            for r in range(6000):
+                rl = rng.randrange(5000, 10000)
+                st = rng.randrange(0, g_len - rl)
+                buf.append(f">r{i}_{r}\n{s[st:st+rl]}\n")
+            f.write("".join(buf))
+    t0 = time.monotonic()
+    sm = littoral.profile(idx, fa, tmp_path / "out", threads=8)
+    dt = time.monotonic() - t0
+    assert sm["n_called_species"] == n_gen
+    assert dt < 60.0, f"Deep long-read profile stalled ({dt:.1f}s)"
