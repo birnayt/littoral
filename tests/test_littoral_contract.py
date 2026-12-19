@@ -101,10 +101,10 @@ def mini_index(tmp_path_factory: pytest.TempPathFactory):
 
 
 def test_version_and_cli_help():
-    assert littoral.__version__ == "0.1.0"
+    assert littoral.__version__ == "0.2.0"
     p = subprocess.run([sys.executable, "-m", "littoral.cli", "--version"], capture_output=True, text=True)
     assert p.returncode == 0
-    assert "0.1.0" in p.stdout
+    assert "0.2.0" in p.stdout
 
 
 def test_reference_twin_math():
@@ -337,12 +337,16 @@ def test_many_near_identical_strains_last_strain_called(tmp_path: Path):
         sm = littoral.profile(idx, fq, td / "out", threads=2)
         assert sm["n_called_species"] == 1
         assert sm["n_reads_unclassified"] == 0
+        sp_row = [ln.split("\t") for ln in (td / "out/species.tsv").read_text().splitlines()[1:] if ln.split("\t")[2] == "1"][0]
+        st_called = [ln.split("\t") for ln in (td / "out/strains.tsv").read_text().splitlines()[1:] if ln.split("\t")[3] == "1"]
         if n_strains > 512:
-            sp_row = [ln.split("\t") for ln in (td / "out/species.tsv").read_text().splitlines()[1:] if ln.split("\t")[2] == "1"][0]
             assert sp_row[-1] == "unresolved"
-            st_called = [ln for ln in (td / "out/strains.tsv").read_text().splitlines()[1:] if ln.split("\t")[3] == "1"]
             assert sm["n_called_strains"] == 0
             assert len(st_called) == 0
+        else:
+            expected_id = f"s_{n_strains - 1:04d}"
+            assert sp_row[-1] == expected_id, f"expected {expected_id}, got {sp_row[-1]}"
+            assert any(r[0] == expected_id for r in st_called)
 
 
 def test_differential_cpp_vs_reference_open_syncmers(tmp_path: Path):
@@ -594,3 +598,137 @@ def test_deep_long_read_sketch_compaction_above_16m(tmp_path: Path):
     dt = time.monotonic() - t0
     assert sm["n_called_species"] == n_gen
     assert dt < 60.0, f"Deep long-read profile stalled ({dt:.1f}s)"
+
+
+def test_linux_binary_is_pie():
+    """On Linux, verify the compiled native executable is a position-independent executable (ET_DYN == 3)."""
+    if not sys.platform.startswith("linux"):
+        pytest.skip("Linux-only ELF e_type check")
+    import struct
+    bin_p = littoral.get_binary()
+    hdr = bin_p.read_bytes()[:20]
+    assert hdr[:4] == b"\x7fELF", f"Not an ELF binary: {bin_p}"
+    endian = "<" if hdr[5] == 1 else ">"
+    e_type = struct.unpack_from(endian + "H", hdr, 16)[0]
+    assert e_type == 3, f"Expected ET_DYN (3) PIE executable, got e_type={e_type} for {bin_p}"
+
+
+def test_concatenated_gzip_and_unclassified_gz_roundtrip(mini_index, tmp_path: Path):
+    """Verify multi-member concatenated gzip input and StrictGzWriter unclassified.fastq.gz output."""
+    idx = mini_index["idx"]
+    m1 = gzip.compress(f"@a\n{mini_index['g1'][1000:1150]}\n+\n{'I'*150}\n".encode())
+    u_seq = make_random_genome(160, seed=9911)
+    m2 = gzip.compress(f"@u\n{u_seq}\n+\n{'I'*160}\n".encode())
+    cat_fq = tmp_path / "concat.fq.gz"
+    cat_fq.write_bytes(m1 + m2)
+    od = tmp_path / "o_cat"
+    sm = littoral.profile(idx, cat_fq, od, threads=2, emit_unclassified=True)
+    assert sm["n_reads_input"] == 2
+    assert sm["n_reads_unclassified"] == 1
+    assert (od / "unclassified.fastq.gz").is_file()
+    dec = gzip.decompress((od / "unclassified.fastq.gz").read_bytes()).decode()
+    assert dec.startswith("@u\n")
+
+
+def test_em_kkt_gap_symmetry_and_large_support(mini_index, tmp_path: Path):
+    """Verify summary.json emits em_kkt_gap < 1e-8, and run_ec_em preserves exact tie
+    symmetry and converges on both rank-deficient ridges and large support (na > 512)."""
+    import shutil
+    idx = mini_index["idx"]
+    reads = sample_reads(mini_index["g1"], 100, 150, seed=11) + sample_reads(mini_index["g2"], 50, 150, seed=12)
+    fq = tmp_path / "em.fq.gz"
+    write_fq_gz(fq, reads)
+    sm = littoral.profile(idx, fq, tmp_path / "o_em", threads=2)
+    assert "em_kkt_gap" in sm
+    assert sm["em_converged"] is True
+    assert 0.0 <= float(sm["em_kkt_gap"]) < 1e-8
+
+    cxx = os.environ.get("CXX") or shutil.which("g++") or shutil.which("c++") or shutil.which("clang++")
+    nat = Path(littoral.__file__).resolve().parent / "_native"
+    src = tmp_path / "em_unit.cpp"
+    src.write_text(
+        '#include "stats.hpp"\n#include <cassert>\n#include <cmath>\n'
+        'int main(){\n'
+        '  // 1. Exact tie symmetry on flat simplex ridge\n'
+        '  { std::vector<litd::EquivClass> ecs = {{{{0,0},{1,0}}, 100, 15000}};\n'
+        '    auto r = litd::run_ec_em(ecs, 2, 200, 1e-10);\n'
+        '    assert(r.converged && r.kkt_gap < 1e-10);\n'
+        '    assert(std::abs(r.est_reads[0] - 50.0) < 1e-9 && std::abs(r.est_reads[1] - 50.0) < 1e-9); }\n'
+        '  // 2. Large-support SQUAREM-3 path (na = 600 > 512) with 3-entity chains\n'
+        '  { uint32_t na = 600; std::vector<litd::EquivClass> ecs;\n'
+        '    for (uint32_t i = 0; i < na; ++i) {\n'
+        '      ecs.push_back({{{i, 0}}, 10 + (i % 5), 1500});\n'
+        '      if (i + 1 < na) ecs.push_back({{{i, 0}, {i + 1, 2}}, 20, 3000});\n'
+        '    }\n'
+        '    auto r = litd::run_ec_em(ecs, na, 2000, 1e-8);\n'
+        '    assert(r.converged && r.kkt_gap < 1e-8); }\n'
+        '}\n'
+    )
+    exe = tmp_path / "em_unit"
+    subprocess.run([cxx, "-std=c++20", "-O2", "-I", str(nat), str(src), "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)
+
+
+def test_v020_circular_span_rejects_localized_island(tmp_path: Path):
+    """Stevens circular-span occupancy must reject reads confined to a single localized
+    20-kb island (1% of genome) while calling the exact same count spread genome-wide."""
+    bin_p = str(littoral.get_binary())
+    g_len = 2_000_000
+    seq = make_random_genome(g_len, seed=7701)
+    fp = tmp_path / "g.fa"
+    fp.write_text(f">g\n{seq}\n")
+    (tmp_path / "m.tsv").write_text(
+        "genome_id\tpath\ttaxid\tspecies_taxid\tgenus_taxid\tfamily_taxid\tgroup\tgenome_bp\torganism_name\n"
+        f"g1\t{fp}\t9001\t9001\t900\t90\tbacteria\t{g_len}\tSpan test sp\n"
+    )
+    (tmp_path / "t.tsv").write_text(
+        "taxid\tparent_taxid\trank\tname\n1\t1\tno rank\troot\n90\t1\tfamily\tF\n900\t90\tgenus\tG\n9001\t900\tspecies\tSpan test sp\n"
+    )
+    idx = tmp_path / "idx.lit"
+    subprocess.run([bin_p, "build", "--manifest", str(tmp_path / "m.tsv"), "--taxonomy", str(tmp_path / "t.tsv"), "--out", str(idx), "--threads", "4"], check=True)
+    # 12 distinct 1-kb bins inside [500_000, 520_000] (1% span)
+    isl_fq = tmp_path / "isl.fa"
+    isl_fq.write_text("".join(f">i{k}\n{seq[500_000 + k*1200 : 500_000 + k*1200 + 250]}\n" for k in range(12)))
+    sm_isl = littoral.profile(idx, isl_fq, tmp_path / "o_isl", threads=4)
+    assert sm_isl["n_called_species"] == 0, f"Localized 20-kb island wrongly called: {sm_isl}"
+    # 12 distinct bins spread across the full 2 Mb genome
+    uni_fq = tmp_path / "uni.fa"
+    uni_fq.write_text("".join(f">u{k}\n{seq[k*150_000 + 5000 : k*150_000 + 5250]}\n" for k in range(12)))
+    sm_uni = littoral.profile(idx, uni_fq, tmp_path / "o_uni", threads=4)
+    assert sm_uni["n_called_species"] == 1
+
+
+
+def test_v020_present_species_with_absent_congener(tmp_path: Path):
+    """A truly present 100%-identity species must stay called at species rank when
+    co-occurring with an absent 90%-ANI congener (no orphan-seed demotion)."""
+    bin_p = str(littoral.get_binary())
+    g_len = 1_500_000
+    seq = make_random_genome(g_len, seed=7702)
+    rng = random.Random(7703)
+    alts = {"A": "CGT", "C": "AGT", "G": "ACT", "T": "ACG"}
+    seq_abs = "".join(alts[b][rng.randrange(3)] if rng.random() < 0.10 else b for b in seq)
+    fp = tmp_path / "g.fa"
+    fp.write_text(f">g\n{seq}\n")
+    (tmp_path / "m.tsv").write_text(
+        "genome_id\tpath\ttaxid\tspecies_taxid\tgenus_taxid\tfamily_taxid\tgroup\tgenome_bp\torganism_name\n"
+        f"g1\t{fp}\t9002\t9002\t900\t90\tbacteria\t{g_len}\tTrue sp\n"
+    )
+    (tmp_path / "t.tsv").write_text(
+        "taxid\tparent_taxid\trank\tname\n1\t1\tno rank\troot\n90\t1\tfamily\tF\n900\t90\tgenus\tG\n9002\t900\tspecies\tTrue sp\n"
+    )
+    idx = tmp_path / "idx.lit"
+    subprocess.run([bin_p, "build", "--manifest", str(tmp_path / "m.tsv"), "--taxonomy", str(tmp_path / "t.tsv"), "--out", str(idx), "--threads", "4"], check=True)
+    # Mix 500 reads from true 100%-ID species + 1,000 reads from absent 90%-ANI congener
+    q = "I" * 180
+    lines = []
+    for k in range(500):
+        st = rng.randrange(0, g_len - 180)
+        lines.append(f"@t{k}\n{seq[st:st+180]}\n+\n{q}\n")
+    for k in range(1000):
+        st = rng.randrange(0, g_len - 180)
+        lines.append(f"@a{k}\n{seq_abs[st:st+180]}\n+\n{q}\n")
+    fq = tmp_path / "mix.fq"
+    fq.write_text("".join(lines))
+    sm = littoral.profile(idx, fq, tmp_path / "om", threads=4)
+    assert sm["n_called_species"] == 1, f"True species wrongly demoted by absent congener: {sm}"

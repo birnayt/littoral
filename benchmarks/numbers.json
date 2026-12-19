@@ -1,7 +1,8 @@
 {
   "package": "littoral",
-  "version": "0.1.0",
-  "binary_sha256": "008319cd0f529f649131c0ddfbc0ae912b8d7c75e0ebe967b127fa982fd412df",
+  "version": "0.2.0",
+  "binary_sha256": "dbc5db929bbdf6be5729ae47076bdcf7d52bd92923495e983f85f04eaa9cf00b",
+  "v010_binary_sha256": "008319cd0f529f649131c0ddfbc0ae912b8d7c75e0ebe967b127fa982fd412df",
   "hardware": "16 CPU threads (32-core x86_64 Linux host, uncontended)",
   "gpu_hardware_rescue": "1x NVIDIA H100 80GB HBM3 (optional PARALLAX 0.7.1 translated rescue only)",
   "reference_sizes": {
@@ -15,24 +16,26 @@
   "db_builds_16t": {
     "dev30_littoral_host_amr": {
       "rc": 0,
-      "wall_s": 95.213,
-      "peak_rss_mb": 1025.98,
-      "threads": 16,
-      "index_size_mb": 716.44
+      "wall_s": 122.74,
+      "peak_rss_mb": 1042.84,
+      "index_size_mb": 716.44,
+      "threads": 16
     },
     "core305_littoral_host_amr": {
       "rc": 0,
-      "wall_s": 112.0579,
-      "peak_rss_mb": 1810.93,
-      "index_size_mb": 1694.53
+      "wall_s": 199.33,
+      "peak_rss_mb": 1843.14,
+      "index_size_mb": 1694.53,
+      "threads": 16
     },
     "scale1005_littoral_host_amr": {
       "rc": 0,
-      "wall_s": 182.078,
-      "peak_rss_mb": 1897.96,
-      "threads": 16,
-      "index_size_mb": 5455.08
+      "wall_s": 409.12,
+      "peak_rss_mb": 1898.46,
+      "index_size_mb": 5455.08,
+      "threads": 16
     },
+    "dev30_v010_same_node_host_amr_wall_s": 144.38,
     "core305_kraken2_microbe": {
       "rc": 0,
       "wall_s": 228.858,
@@ -96,10 +99,52 @@
       "size_mb": 4113.86
     }
   },
+  "v010_comparison": {
+    "zymo_d6300_core305": {
+      "wall_s": 31.1053,
+      "peak_rss_mb": 1937.18,
+      "f1": 0.94737,
+      "tp": 9,
+      "fp": 0,
+      "fn": 1
+    },
+    "zymo_d6300_scale1005": {
+      "wall_s": 39.539,
+      "peak_rss_mb": 5722.36,
+      "f1": 1.0
+    },
+    "zymo_d6310_log": {
+      "wall_s": 109.383,
+      "peak_rss_mb": 1956.75,
+      "tp": 7,
+      "fp": 1,
+      "fn": 3,
+      "f1": 0.77778
+    },
+    "atcc_msa1003": {
+      "wall_s": 14.759,
+      "peak_rss_mb": 1821.11,
+      "tp": 20,
+      "fp": 5,
+      "fn": 0,
+      "f1": 0.88889
+    },
+    "miller_csf_v1": {
+      "confirmed": 162,
+      "total": 165
+    },
+    "depth_ladder": {
+      "salmonella_lso": 4,
+      "l_innocua_lso": 26,
+      "e_coli_k12_pos": 37,
+      "total": 37
+    },
+    "em_converged_core305": "23/24"
+  },
   "scale1005_queries_16t": {
     "littoral_clin_spike_25": {
-      "wall_s": 2.874,
-      "peak_rss_mb": 3370.07,
+      "wall_s": 1.56,
+      "peak_rss_mb": 3399.8,
       "tp": 3,
       "fp": 0
     },
@@ -109,12 +154,11 @@
       "n_species_called": 5
     },
     "littoral_zymo_d6300": {
-      "wall_s": 39.539,
-      "peak_rss_mb": 5722.36,
+      "wall_s": 14.14,
+      "peak_rss_mb": 6256.36,
       "tp": 10,
       "fp": 0,
       "fn": 0,
-      "fp_taxids": [],
       "precision": 1.0,
       "recall": 1.0,
       "f1": 1.0,
@@ -125,8 +169,8 @@
   },
   "zymo_d6300_core305": {
     "littoral": {
-      "wall_s": 31.1053,
-      "peak_rss_mb": 1937.18,
+      "wall_s": 11.8309,
+      "peak_rss_mb": 2300.16,
       "threads": 16,
       "score_theoretical": {
         "tp": 9,
@@ -156,7 +200,7 @@
           "1423"
         ]
       },
-      "n_genera_called": 10,
+      "n_genera_called": 11,
       "n_genera_true": 10,
       "n_families_called": 9,
       "n_families_true": 9
@@ -262,89 +306,7 @@
         "l1_seq": 0.16464,
         "l1_tax": 0.4072
       }
-    },
-    "genera_comparison": [
-      {
-        "genus": "Pseudomonas",
-        "genus_taxid": "286",
-        "theoretical_gdna_frac": 0.12,
-        "oracle_gdna_frac": 0.155854,
-        "littoral_core305_genus_seq": 0.16538132,
-        "littoral_scale1005_species_seq": 0.15684474
-      },
-      {
-        "genus": "Salmonella",
-        "genus_taxid": "590",
-        "theoretical_gdna_frac": 0.12,
-        "oracle_gdna_frac": 0.129937,
-        "littoral_core305_genus_seq": 0.14377343,
-        "littoral_scale1005_species_seq": 0.13926371
-      },
-      {
-        "genus": "Escherichia",
-        "genus_taxid": "561",
-        "theoretical_gdna_frac": 0.12,
-        "oracle_gdna_frac": 0.125609,
-        "littoral_core305_genus_seq": 0.13132994,
-        "littoral_scale1005_species_seq": 0.12678152
-      },
-      {
-        "genus": "Limosilactobacillus",
-        "genus_taxid": "2742598",
-        "theoretical_gdna_frac": 0.12,
-        "oracle_gdna_frac": 0.106818,
-        "littoral_core305_genus_seq": 0.12457814,
-        "littoral_scale1005_species_seq": 0.12050458
-      },
-      {
-        "genus": "Enterococcus",
-        "genus_taxid": "1350",
-        "theoretical_gdna_frac": 0.12,
-        "oracle_gdna_frac": 0.115527,
-        "littoral_core305_genus_seq": 0.12353119,
-        "littoral_scale1005_species_seq": 0.11945514
-      },
-      {
-        "genus": "Staphylococcus",
-        "genus_taxid": "1279",
-        "theoretical_gdna_frac": 0.12,
-        "oracle_gdna_frac": 0.107359,
-        "littoral_core305_genus_seq": 0.10679804,
-        "littoral_scale1005_species_seq": 0.10327223
-      },
-      {
-        "genus": "Listeria",
-        "genus_taxid": "1637",
-        "theoretical_gdna_frac": 0.12,
-        "oracle_gdna_frac": 0.111957,
-        "littoral_core305_genus_seq": 0.09710725,
-        "littoral_scale1005_species_seq": 0.09386064
-      },
-      {
-        "genus": "Bacillus",
-        "genus_taxid": "1386",
-        "theoretical_gdna_frac": 0.12,
-        "oracle_gdna_frac": 0.116846,
-        "littoral_core305_genus_seq": 0.07950499,
-        "littoral_scale1005_species_seq": 0.11296568
-      },
-      {
-        "genus": "Saccharomyces",
-        "genus_taxid": "4930",
-        "theoretical_gdna_frac": 0.02,
-        "oracle_gdna_frac": 0.014922,
-        "littoral_core305_genus_seq": 0.01718333,
-        "littoral_scale1005_species_seq": 0.01660359
-      },
-      {
-        "genus": "Cryptococcus",
-        "genus_taxid": "5206",
-        "theoretical_gdna_frac": 0.02,
-        "oracle_gdna_frac": 0.015172,
-        "littoral_core305_genus_seq": 0.01081237,
-        "littoral_scale1005_species_seq": 0.01044817
-      }
-    ]
+    }
   },
   "null_and_trap_controls": [
     {
@@ -441,29 +403,29 @@
   "host_depletion_littoral": {
     "host_hg002_ilmn": {
       "host_frac": 0.99995,
-      "wall_s": 5.0953,
-      "peak_rss_mb": 875.57,
+      "wall_s": 2.9643,
+      "peak_rss_mb": 915.65,
       "n_called_amr": 0,
       "n_called_species_raw": 0
     },
     "host_hg002_hifi": {
       "host_frac": 1.0,
-      "wall_s": 3.4599,
-      "peak_rss_mb": 632.86,
+      "wall_s": 2.4256,
+      "peak_rss_mb": 868.06,
       "n_called_amr": 0,
       "n_called_species_raw": 0
     },
     "host_hg002_ont": {
       "host_frac": 0.94341,
-      "wall_s": 5.6534,
-      "peak_rss_mb": 1664.39,
+      "wall_s": 4.5079,
+      "peak_rss_mb": 2061.42,
       "n_called_amr": 0,
       "n_called_species_raw": 0
     },
     "host_hg008_wgs": {
       "host_frac": 0.96518,
-      "wall_s": 1.5323,
-      "peak_rss_mb": 995.63,
+      "wall_s": 0.9782,
+      "peak_rss_mb": 1028.47,
       "n_called_amr": 0,
       "n_called_species_raw": 1
     }
@@ -495,6 +457,10 @@
           "Listeria"
         ],
         [
+          "1301",
+          "Streptococcus"
+        ],
+        [
           "694002",
           "Betacoronavirus"
         ]
@@ -504,13 +470,13 @@
           "taxid": "186820",
           "name": "Listeriaceae",
           "reads": 364784.82,
-          "ani": 0.91939
+          "ani": 0.91941
         },
         {
           "taxid": "1300",
           "name": "Streptococcaceae",
           "reads": 5621.34,
-          "ani": 0.79526
+          "ani": 0.78997
         },
         {
           "taxid": "11118",
@@ -522,8 +488,7 @@
       "kraken2_default_species_fp": 93,
       "kraken2_conf01_species_fp": 38,
       "sylph_raw_species": 1,
-      "metabuli_raw_species": 111,
-      "note": "ERR10660307 (2021 isolate) contains 1,469 SARS-CoV-2 carryover reads (minimap2 MAPQ>=20, >=95% id)."
+      "metabuli_raw_species": 111
     }
   },
   "real_depth_ladder": {
@@ -531,6 +496,7 @@
       "30": {
         "reps": 5,
         "runs_any_species": 0,
+        "runs_any_species_unfiltered": 0,
         "l_monocytogenes": 0,
         "e_coli": 0,
         "counts": {}
@@ -538,6 +504,7 @@
       "100": {
         "reps": 5,
         "runs_any_species": 2,
+        "runs_any_species_unfiltered": 2,
         "l_monocytogenes": 0,
         "e_coli": 0,
         "counts": {
@@ -547,6 +514,7 @@
       "300": {
         "reps": 5,
         "runs_any_species": 1,
+        "runs_any_species_unfiltered": 1,
         "l_monocytogenes": 0,
         "e_coli": 0,
         "counts": {
@@ -556,6 +524,7 @@
       "1000": {
         "reps": 5,
         "runs_any_species": 0,
+        "runs_any_species_unfiltered": 0,
         "l_monocytogenes": 0,
         "e_coli": 0,
         "counts": {}
@@ -563,6 +532,7 @@
       "3000": {
         "reps": 5,
         "runs_any_species": 1,
+        "runs_any_species_unfiltered": 1,
         "l_monocytogenes": 0,
         "e_coli": 0,
         "counts": {
@@ -572,6 +542,7 @@
       "10000": {
         "reps": 5,
         "runs_any_species": 0,
+        "runs_any_species_unfiltered": 0,
         "l_monocytogenes": 0,
         "e_coli": 0,
         "counts": {}
@@ -579,6 +550,7 @@
       "30000": {
         "reps": 5,
         "runs_any_species": 0,
+        "runs_any_species_unfiltered": 0,
         "l_monocytogenes": 0,
         "e_coli": 0,
         "counts": {}
@@ -586,6 +558,7 @@
       "100000": {
         "reps": 2,
         "runs_any_species": 0,
+        "runs_any_species_unfiltered": 0,
         "l_monocytogenes": 0,
         "e_coli": 0,
         "counts": {}
@@ -595,6 +568,7 @@
       "30": {
         "reps": 5,
         "runs_any_species": 5,
+        "runs_any_species_unfiltered": 5,
         "l_monocytogenes": 5,
         "e_coli": 0,
         "counts": {
@@ -604,6 +578,7 @@
       "100": {
         "reps": 5,
         "runs_any_species": 5,
+        "runs_any_species_unfiltered": 5,
         "l_monocytogenes": 5,
         "e_coli": 0,
         "counts": {
@@ -613,6 +588,7 @@
       "300": {
         "reps": 5,
         "runs_any_species": 5,
+        "runs_any_species_unfiltered": 5,
         "l_monocytogenes": 5,
         "e_coli": 0,
         "counts": {
@@ -623,36 +599,35 @@
       },
       "1000": {
         "reps": 5,
-        "runs_any_species": 5,
+        "runs_any_species": 2,
+        "runs_any_species_unfiltered": 3,
         "l_monocytogenes": 2,
         "e_coli": 0,
         "counts": {
           "Listeria monocytogenes": 2,
-          "Listeria ivanovii": 2,
-          "Streptococcus agalactiae": 5
+          "Listeria ivanovii": 1
         }
       },
       "3000": {
         "reps": 5,
-        "runs_any_species": 5,
+        "runs_any_species": 0,
+        "runs_any_species_unfiltered": 5,
         "l_monocytogenes": 0,
         "e_coli": 0,
-        "counts": {
-          "Streptococcus agalactiae": 5
-        }
+        "counts": {}
       },
       "10000": {
         "reps": 5,
-        "runs_any_species": 1,
+        "runs_any_species": 0,
+        "runs_any_species_unfiltered": 5,
         "l_monocytogenes": 0,
         "e_coli": 0,
-        "counts": {
-          "Streptococcus agalactiae": 1
-        }
+        "counts": {}
       },
       "30000": {
         "reps": 5,
         "runs_any_species": 0,
+        "runs_any_species_unfiltered": 5,
         "l_monocytogenes": 0,
         "e_coli": 0,
         "counts": {}
@@ -660,6 +635,7 @@
       "100000": {
         "reps": 2,
         "runs_any_species": 0,
+        "runs_any_species_unfiltered": 2,
         "l_monocytogenes": 0,
         "e_coli": 0,
         "counts": {}
@@ -669,6 +645,7 @@
       "30": {
         "reps": 5,
         "runs_any_species": 5,
+        "runs_any_species_unfiltered": 5,
         "l_monocytogenes": 0,
         "e_coli": 5,
         "counts": {
@@ -678,6 +655,7 @@
       "100": {
         "reps": 5,
         "runs_any_species": 5,
+        "runs_any_species_unfiltered": 5,
         "l_monocytogenes": 0,
         "e_coli": 5,
         "counts": {
@@ -687,6 +665,7 @@
       "300": {
         "reps": 5,
         "runs_any_species": 5,
+        "runs_any_species_unfiltered": 5,
         "l_monocytogenes": 0,
         "e_coli": 5,
         "counts": {
@@ -696,6 +675,7 @@
       "1000": {
         "reps": 5,
         "runs_any_species": 5,
+        "runs_any_species_unfiltered": 5,
         "l_monocytogenes": 0,
         "e_coli": 5,
         "counts": {
@@ -705,6 +685,7 @@
       "3000": {
         "reps": 5,
         "runs_any_species": 5,
+        "runs_any_species_unfiltered": 5,
         "l_monocytogenes": 0,
         "e_coli": 5,
         "counts": {
@@ -714,6 +695,7 @@
       "10000": {
         "reps": 5,
         "runs_any_species": 5,
+        "runs_any_species_unfiltered": 5,
         "l_monocytogenes": 0,
         "e_coli": 5,
         "counts": {
@@ -723,6 +705,7 @@
       "30000": {
         "reps": 5,
         "runs_any_species": 5,
+        "runs_any_species_unfiltered": 5,
         "l_monocytogenes": 0,
         "e_coli": 5,
         "counts": {
@@ -732,6 +715,7 @@
       "100000": {
         "reps": 2,
         "runs_any_species": 2,
+        "runs_any_species_unfiltered": 2,
         "l_monocytogenes": 0,
         "e_coli": 2,
         "counts": {
@@ -747,8 +731,8 @@
       "littoral": {
         "tp": 3,
         "fp": 0,
-        "wall_s": 2.5035,
-        "peak_rss_mb": 1354.26
+        "wall_s": 1.6594,
+        "peak_rss_mb": 1391.47
       },
       "kraken2_default": {
         "tp": 3,
@@ -777,8 +761,8 @@
       "littoral": {
         "tp": 3,
         "fp": 0,
-        "wall_s": 2.4502,
-        "peak_rss_mb": 1549.29
+        "wall_s": 1.6359,
+        "peak_rss_mb": 1587.19
       },
       "kraken2_default": {
         "tp": 3,
@@ -807,8 +791,8 @@
       "littoral": {
         "tp": 3,
         "fp": 0,
-        "wall_s": 2.4289,
-        "peak_rss_mb": 1632.25
+        "wall_s": 1.6202,
+        "peak_rss_mb": 1667.43
       },
       "kraken2_default": {
         "tp": 3,
@@ -837,8 +821,8 @@
       "littoral": {
         "tp": 3,
         "fp": 0,
-        "wall_s": 2.5516,
-        "peak_rss_mb": 1653.86
+        "wall_s": 1.6826,
+        "peak_rss_mb": 1689.5
       },
       "kraken2_default": {
         "tp": 3,
@@ -898,11 +882,11 @@
         "true_base_k12": 0.322852,
         "true_base_o157": 0.677148,
         "true_pair_k12": 0.5,
-        "pred_k12": 0.34547,
+        "pred_k12": 0.34546,
         "pred_o157": 0.65444,
         "pred_other": 0.0001,
-        "l1_base": 0.04543,
-        "l1_pair": 0.30907
+        "l1_base": 0.04542,
+        "l1_pair": 0.30908
       },
       "0_100": {
         "true_base_k12": 0.0,
@@ -965,9 +949,9 @@
   },
   "amr_kpneumo_kpc": {
     "littoral": {
-      "wall_s": 3.8338,
-      "peak_rss_mb": 1798.16,
-      "n_called": 59,
+      "wall_s": 2.5996,
+      "peak_rss_mb": 1949.77,
+      "n_called": 58,
       "has_kpc": true,
       "called_species": [
         "573"
@@ -983,8 +967,8 @@
   "long_read_metagenomes": {
     "ont_meta": {
       "littoral": {
-        "wall_s": 8.3215,
-        "peak_rss_mb": 2062.36,
+        "wall_s": 6.0718,
+        "peak_rss_mb": 2601.92,
         "score_raw": {
           "tp": 5,
           "fp": 2,
@@ -999,8 +983,7 @@
             "470"
           ],
           "fn_taxids": []
-        },
-        "note": "The 2 extra calls (E. faecium 1352, A. baumannii 470) are confirmed real ONT barcode-bleed reads (42 reads up to 31.0 kb and 85 reads up to 12.9 kb, minimap2 MAPQ>=60)."
+        }
       },
       "sylph": {
         "wall_s": 3.259,
@@ -1047,8 +1030,8 @@
     },
     "hifi_meta": {
       "littoral": {
-        "wall_s": 4.2631,
-        "peak_rss_mb": 1794.79,
+        "wall_s": 2.9991,
+        "peak_rss_mb": 2191.46,
         "score": {
           "tp": 2,
           "fp": 0,
@@ -1099,17 +1082,16 @@
       "threads": 16,
       "tools": {
         "littoral": {
-          "wall_s": 109.383,
-          "peak_rss_mb": 1956.75,
-          "n_species": 8,
+          "wall_s": 34.49,
+          "peak_rss_mb": 2363.02,
+          "n_species": 7,
           "score": {
             "tp": 7,
-            "fp": 1,
+            "fp": 0,
             "fn": 3,
-            "precision": 0.875,
+            "precision": 1.0,
             "recall": 0.7,
-            "f1": 0.77778,
-            "l1_seq": 0.10365,
+            "f1": 0.82353,
             "detected": [
               "1613",
               "1639",
@@ -1119,14 +1101,13 @@
               "5207",
               "562"
             ],
-            "fp_taxids": [
-              "2994495"
-            ],
+            "fp_taxids": [],
             "fn_taxids": [
               "1280",
               "1351",
               "1423"
-            ]
+            ],
+            "l1_seq": 0.09885
           }
         },
         "kraken2_default": {
@@ -1264,14 +1245,14 @@
           "taxid": "1639",
           "name": "Listeria monocytogenes",
           "true_gdna_frac": 0.8909999999999999,
-          "littoral_seq_frac": 0.84846168,
+          "littoral_seq_frac": 0.85070983,
           "sylph_seq_frac": 0.879956
         },
         {
           "taxid": "287",
           "name": "Pseudomonas aeruginosa",
           "true_gdna_frac": 0.08900000000000001,
-          "littoral_seq_frac": 0.13788003,
+          "littoral_seq_frac": 0.13824536,
           "sylph_seq_frac": 0.111023
         },
         {
@@ -1285,28 +1266,28 @@
           "taxid": "4932",
           "name": "Saccharomyces cerevisiae",
           "true_gdna_frac": 0.0089,
-          "littoral_seq_frac": 0.00880718,
+          "littoral_seq_frac": 0.00883051,
           "sylph_seq_frac": 0.007
         },
         {
           "taxid": "562",
           "name": "Escherichia coli",
           "true_gdna_frac": 0.00089,
-          "littoral_seq_frac": 0.00095761,
+          "littoral_seq_frac": 0.00096015,
           "sylph_seq_frac": 0.000869
         },
         {
           "taxid": "28901",
           "name": "Salmonella enterica",
           "true_gdna_frac": 0.00089,
-          "littoral_seq_frac": 0.00113166,
+          "littoral_seq_frac": 0.00113465,
           "sylph_seq_frac": 0.001052
         },
         {
           "taxid": "1613",
           "name": "Limosilactobacillus fermentum",
           "true_gdna_frac": 8.9e-05,
-          "littoral_seq_frac": 0.00011157,
+          "littoral_seq_frac": 0.00011187,
           "sylph_seq_frac": 0.000101
         },
         {
@@ -1320,7 +1301,7 @@
           "taxid": "5207",
           "name": "Cryptococcus neoformans",
           "true_gdna_frac": 8.9e-06,
-          "littoral_seq_frac": 7.6e-06,
+          "littoral_seq_frac": 7.62e-06,
           "sylph_seq_frac": 0.0
         },
         {
@@ -1336,19 +1317,36 @@
       "accession": "SRR8359173",
       "n_pairs": 5019157,
       "threads": 16,
+      "s_cerevisiae_ani": 0.96483,
+      "mm2_extra_receipt": {
+        "271881": {
+          "name": "Lactiplantibacillus argentoratensis",
+          "mm2_reads": 164,
+          "mean_id": 0.989
+        },
+        "3050294": {
+          "name": "Varicellovirus humanalpha3",
+          "mm2_reads": 49,
+          "mean_id": 0.993
+        },
+        "4932": {
+          "name": "Saccharomyces cerevisiae",
+          "mm2_reads": 5309,
+          "mean_id": 0.9958
+        }
+      },
       "tools": {
         "littoral": {
-          "wall_s": 14.759,
-          "peak_rss_mb": 1821.11,
-          "n_species": 25,
+          "wall_s": 6.88,
+          "peak_rss_mb": 2050.79,
+          "n_species": 23,
           "score": {
             "tp": 20,
-            "fp": 5,
+            "fp": 3,
             "fn": 0,
-            "precision": 0.8,
+            "precision": 0.86957,
             "recall": 1.0,
-            "f1": 0.88889,
-            "l1_seq": 0.37364,
+            "f1": 0.93023,
             "detected": [
               "1063",
               "1280",
@@ -1374,11 +1372,10 @@
             "fp_taxids": [
               "271881",
               "3050294",
-              "471",
-              "485",
               "4932"
             ],
-            "fn_taxids": []
+            "fn_taxids": [],
+            "l1_seq": 0.37356
           }
         },
         "kraken2_default": {
@@ -1546,22 +1543,22 @@
       "bioproject": "PRJNA516289",
       "n_samples": 8,
       "threads": 16,
-      "littoral_total_calls": 165,
-      "littoral_total_mm2_confirmed": 162,
+      "littoral_total_calls": 152,
+      "littoral_total_mm2_confirmed": 148,
       "littoral_unconfirmed": [
         {
           "accession": "SRR8578937",
-          "taxid": "2886936",
-          "name": "Arthrobacter zhangbolii",
+          "taxid": "311230",
+          "name": "Paraburkholderia terrae",
           "mm2_reads": 2,
-          "lit_reads": 11.39
+          "lit_reads": 12.98
         },
         {
           "accession": "SRR8578943",
-          "taxid": "1299",
-          "name": "Deinococcus radiodurans",
-          "mm2_reads": 2,
-          "lit_reads": 7.05
+          "taxid": "362",
+          "name": "Agrobacterium radiobacter",
+          "mm2_reads": 1,
+          "lit_reads": 28.22
         },
         {
           "accession": "SRR8580962",
@@ -1569,6 +1566,13 @@
           "name": "Corynebacterium diphtheriae",
           "mm2_reads": 0,
           "lit_reads": 14.68
+        },
+        {
+          "accession": "SRR8580962",
+          "taxid": "67287",
+          "name": "Streptomyces cinnabarinus",
+          "mm2_reads": 2,
+          "lit_reads": 12.74
         }
       ],
       "kraken2_default_total_calls": 1056,
@@ -1580,8 +1584,8 @@
           "n_reads": 419727,
           "littoral_calls": 4,
           "littoral_mm2_confirmed": 4,
-          "littoral_wall_s": 0.981,
-          "littoral_rss_mb": 1661.37,
+          "littoral_wall_s": 0.91,
+          "littoral_rss_mb": 1711.65,
           "kraken2_default_calls": 156,
           "kraken2_conf01_calls": 96,
           "sylph_calls": 4
@@ -1589,10 +1593,10 @@
         {
           "accession": "SRR8578937",
           "n_reads": 374248,
-          "littoral_calls": 33,
-          "littoral_mm2_confirmed": 32,
-          "littoral_wall_s": 1.221,
-          "littoral_rss_mb": 1682.02,
+          "littoral_calls": 26,
+          "littoral_mm2_confirmed": 25,
+          "littoral_wall_s": 1.09,
+          "littoral_rss_mb": 1754.85,
           "kraken2_default_calls": 152,
           "kraken2_conf01_calls": 123,
           "sylph_calls": 3
@@ -1600,10 +1604,10 @@
         {
           "accession": "SRR8578943",
           "n_reads": 255827,
-          "littoral_calls": 29,
-          "littoral_mm2_confirmed": 28,
-          "littoral_wall_s": 0.853,
-          "littoral_rss_mb": 1671.85,
+          "littoral_calls": 27,
+          "littoral_mm2_confirmed": 26,
+          "littoral_wall_s": 0.91,
+          "littoral_rss_mb": 1735.01,
           "kraken2_default_calls": 143,
           "kraken2_conf01_calls": 111,
           "sylph_calls": 3
@@ -1611,10 +1615,10 @@
         {
           "accession": "SRR8580944",
           "n_reads": 416475,
-          "littoral_calls": 37,
-          "littoral_mm2_confirmed": 37,
-          "littoral_wall_s": 1.471,
-          "littoral_rss_mb": 1677.43,
+          "littoral_calls": 33,
+          "littoral_mm2_confirmed": 33,
+          "littoral_wall_s": 1.08,
+          "littoral_rss_mb": 1744.05,
           "kraken2_default_calls": 156,
           "kraken2_conf01_calls": 126,
           "sylph_calls": 3
@@ -1622,10 +1626,10 @@
         {
           "accession": "SRR8580962",
           "n_reads": 109375,
-          "littoral_calls": 21,
+          "littoral_calls": 22,
           "littoral_mm2_confirmed": 20,
-          "littoral_wall_s": 0.57,
-          "littoral_rss_mb": 1662.75,
+          "littoral_wall_s": 0.69,
+          "littoral_rss_mb": 1708.43,
           "kraken2_default_calls": 117,
           "kraken2_conf01_calls": 91,
           "sylph_calls": 3
@@ -1633,10 +1637,10 @@
         {
           "accession": "SRR8580964",
           "n_reads": 33618,
-          "littoral_calls": 8,
-          "littoral_mm2_confirmed": 8,
-          "littoral_wall_s": 0.322,
-          "littoral_rss_mb": 1655.44,
+          "littoral_calls": 7,
+          "littoral_mm2_confirmed": 7,
+          "littoral_wall_s": 0.35,
+          "littoral_rss_mb": 1678.07,
           "kraken2_default_calls": 94,
           "kraken2_conf01_calls": 57,
           "sylph_calls": 2
@@ -1644,10 +1648,10 @@
         {
           "accession": "SRR8580968",
           "n_reads": 1037645,
-          "littoral_calls": 20,
-          "littoral_mm2_confirmed": 20,
-          "littoral_wall_s": 2.828,
-          "littoral_rss_mb": 1710.66,
+          "littoral_calls": 21,
+          "littoral_mm2_confirmed": 21,
+          "littoral_wall_s": 1.74,
+          "littoral_rss_mb": 1789.55,
           "kraken2_default_calls": 152,
           "kraken2_conf01_calls": 114,
           "sylph_calls": 3
@@ -1655,13 +1659,1577 @@
         {
           "accession": "SRR8580979",
           "n_reads": 52233,
-          "littoral_calls": 13,
-          "littoral_mm2_confirmed": 13,
-          "littoral_wall_s": 0.351,
-          "littoral_rss_mb": 1651.71,
+          "littoral_calls": 12,
+          "littoral_mm2_confirmed": 12,
+          "littoral_wall_s": 0.41,
+          "littoral_rss_mb": 1680.28,
           "kraken2_default_calls": 86,
           "kraken2_conf01_calls": 53,
           "sylph_calls": 1
+        }
+      ]
+    }
+  },
+  "untouched_blind_v020": {
+    "protocol_note": "Locked read-only prior to v0.2.0 benchmarking. Initial runs completed on 5f446323; re-run on final binary after fixing na>512 EM boundary projection (from non-blind 1,005-genome Zymo), removing the orphan 1-seed veto, and fixing DTP tail double-counting following adversarial audit. Not tuned on the blind datasets, though strictly no longer single-shot blind.",
+    "mocks": {
+      "atcc_msa1002_even": {
+        "name": "atcc_msa1002_even",
+        "n_truth_species": 20,
+        "littoral_v020": {
+          "wall_s": 3.3,
+          "peak_rss_mb": 1861.35,
+          "score": {
+            "tp": 19,
+            "fp": 2,
+            "fn": 1,
+            "precision": 0.90476,
+            "recall": 0.95,
+            "f1": 0.92683,
+            "detected": [
+              "1063",
+              "1280",
+              "1282",
+              "1299",
+              "1309",
+              "1311",
+              "1351",
+              "1520",
+              "1596",
+              "1680",
+              "1747",
+              "2026187",
+              "210",
+              "2994495",
+              "470",
+              "487",
+              "562",
+              "821",
+              "837"
+            ],
+            "fp_taxids": [
+              "239935",
+              "74426"
+            ],
+            "fn_taxids": [
+              "1660"
+            ],
+            "l1_seq": 0.42003
+          },
+          "em_converged": true,
+          "em_kkt_gap": 1.3545e-14
+        },
+        "littoral_v010": {
+          "wall_s": 6.11,
+          "peak_rss_mb": 1738.39,
+          "score": {
+            "tp": 19,
+            "fp": 2,
+            "fn": 1,
+            "precision": 0.90476,
+            "recall": 0.95,
+            "f1": 0.92683,
+            "detected": [
+              "1063",
+              "1280",
+              "1282",
+              "1299",
+              "1309",
+              "1311",
+              "1351",
+              "1520",
+              "1596",
+              "1680",
+              "1747",
+              "2026187",
+              "210",
+              "2994495",
+              "470",
+              "487",
+              "562",
+              "821",
+              "837"
+            ],
+            "fp_taxids": [
+              "239935",
+              "74426"
+            ],
+            "fn_taxids": [
+              "1660"
+            ],
+            "l1_seq": 0.42003
+          }
+        },
+        "sylph": {
+          "wall_s": 2.2,
+          "peak_rss_mb": 197.41,
+          "score": {
+            "tp": 19,
+            "fp": 0,
+            "fn": 1,
+            "precision": 1.0,
+            "recall": 0.95,
+            "f1": 0.97436,
+            "fp_taxids": [],
+            "fn_taxids": [
+              "1660"
+            ]
+          }
+        },
+        "kraken2_conf01": {
+          "wall_s": 17.79,
+          "peak_rss_mb": 7055.61,
+          "score": {
+            "tp": 20,
+            "fp": 35,
+            "fn": 0,
+            "precision": 0.36364,
+            "recall": 1.0,
+            "f1": 0.53333,
+            "fp_taxids": [
+              "106654",
+              "1283",
+              "1290",
+              "1302",
+              "1304",
+              "1305",
+              "1313",
+              "1314",
+              "1352",
+              "1396",
+              "1428",
+              "239935",
+              "2605946",
+              "28035",
+              "28037",
+              "2846258",
+              "287",
+              "2885357",
+              "29385",
+              "294",
+              "33935",
+              "43765",
+              "471",
+              "48296",
+              "485",
+              "486",
+              "502",
+              "51173",
+              "624",
+              "727",
+              "74426",
+              "817",
+              "818",
+              "853",
+              "89014"
+            ],
+            "fn_taxids": []
+          }
+        },
+        "kraken2_default": {
+          "wall_s": 11.33,
+          "peak_rss_mb": 7093.51,
+          "score": {
+            "tp": 20,
+            "fp": 123,
+            "fn": 0,
+            "precision": 0.13986,
+            "recall": 1.0,
+            "f1": 0.2454,
+            "fp_taxids": [
+              "105612",
+              "106654",
+              "1094342",
+              "118060",
+              "1283",
+              "1290",
+              "1302",
+              "1303",
+              "1304",
+              "1305",
+              "1313",
+              "1314",
+              "131568",
+              "1324350",
+              "1352",
+              "1357545",
+              "1396",
+              "1396826",
+              "1423",
+              "1428",
+              "144",
+              "1515612",
+              "1563633",
+              "1639",
+              "1670831",
+              "1705399",
+              "1773",
+              "194196",
+              "1956",
+              "1971",
+              "2055",
+              "208962",
+              "2096",
+              "2104",
+              "212765",
+              "2294034",
+              "239935",
+              "2605946",
+              "2606717",
+              "2607663",
+              "271881",
+              "2785025",
+              "28035",
+              "28037",
+              "28141",
+              "2834459",
+              "2840183",
+              "2846186",
+              "2846258",
+              "287",
+              "2885357",
+              "2886936",
+              "28901",
+              "2895522",
+              "292",
+              "29385",
+              "294",
+              "2945587",
+              "29575",
+              "2961570",
+              "296745",
+              "2980099",
+              "303",
+              "3033392",
+              "3035935",
+              "3036945",
+              "3062599",
+              "311230",
+              "3137451",
+              "316",
+              "334542",
+              "33935",
+              "362",
+              "37930",
+              "40324",
+              "41673",
+              "436",
+              "43674",
+              "43765",
+              "455432",
+              "471",
+              "47990",
+              "480418",
+              "48296",
+              "485",
+              "486",
+              "4932",
+              "498019",
+              "502",
+              "51173",
+              "515361",
+              "520",
+              "5207",
+              "546",
+              "5476",
+              "5478",
+              "550",
+              "556533",
+              "564",
+              "571",
+              "573",
+              "582",
+              "615",
+              "623",
+              "624",
+              "630",
+              "644",
+              "67287",
+              "68892",
+              "716925",
+              "727",
+              "74315",
+              "74426",
+              "76258",
+              "80878",
+              "817",
+              "818",
+              "839",
+              "85085",
+              "853",
+              "862126",
+              "89014",
+              "93222"
+            ],
+            "fn_taxids": []
+          }
+        },
+        "mm2_extra_receipt": {
+          "239935": {
+            "name": "Akkermansia muciniphila",
+            "mm2_reads": 43,
+            "mean_id": 0.9846
+          },
+          "74426": {
+            "name": "Collinsella aerofaciens",
+            "mm2_reads": 235,
+            "mean_id": 0.9977
+          }
+        }
+      },
+      "zymo_alt_ilmn": {
+        "name": "zymo_alt_ilmn",
+        "n_truth_species": 10,
+        "littoral_v020": {
+          "wall_s": 2.29,
+          "peak_rss_mb": 1837.01,
+          "score": {
+            "tp": 9,
+            "fp": 2,
+            "fn": 1,
+            "precision": 0.81818,
+            "recall": 0.9,
+            "f1": 0.85714,
+            "detected": [
+              "1280",
+              "1351",
+              "1613",
+              "1639",
+              "287",
+              "28901",
+              "4932",
+              "5207",
+              "562"
+            ],
+            "fp_taxids": [
+              "2846258",
+              "837"
+            ],
+            "fn_taxids": [
+              "1423"
+            ],
+            "l1_seq": 0.28579
+          },
+          "em_converged": true,
+          "em_kkt_gap": 6.8338e-09
+        },
+        "littoral_v010": {
+          "wall_s": 4.11,
+          "peak_rss_mb": 1725.84,
+          "score": {
+            "tp": 9,
+            "fp": 3,
+            "fn": 1,
+            "precision": 0.75,
+            "recall": 0.9,
+            "f1": 0.81818,
+            "detected": [
+              "1280",
+              "1351",
+              "1613",
+              "1639",
+              "287",
+              "28901",
+              "4932",
+              "5207",
+              "562"
+            ],
+            "fp_taxids": [
+              "1063",
+              "2846258",
+              "837"
+            ],
+            "fn_taxids": [
+              "1423"
+            ],
+            "l1_seq": 0.28592
+          }
+        },
+        "sylph": {
+          "wall_s": 1.49,
+          "peak_rss_mb": 136.24,
+          "score": {
+            "tp": 9,
+            "fp": 0,
+            "fn": 1,
+            "precision": 1.0,
+            "recall": 0.9,
+            "f1": 0.94737,
+            "fp_taxids": [],
+            "fn_taxids": [
+              "1423"
+            ]
+          }
+        },
+        "kraken2_conf01": {
+          "wall_s": 8.13,
+          "peak_rss_mb": 7027.8,
+          "score": {
+            "tp": 10,
+            "fp": 39,
+            "fn": 0,
+            "precision": 0.20408,
+            "recall": 1.0,
+            "f1": 0.33898,
+            "fp_taxids": [
+              "1063",
+              "118060",
+              "1282",
+              "1283",
+              "1290",
+              "1309",
+              "1311",
+              "1313",
+              "1352",
+              "1390",
+              "1402",
+              "1520",
+              "1638",
+              "1747",
+              "2026187",
+              "208962",
+              "239935",
+              "28035",
+              "2846258",
+              "29385",
+              "2980099",
+              "2994495",
+              "303",
+              "316",
+              "486",
+              "492670",
+              "546",
+              "550",
+              "564",
+              "571",
+              "573",
+              "623",
+              "624",
+              "727",
+              "74426",
+              "80878",
+              "818",
+              "837",
+              "853"
+            ],
+            "fn_taxids": []
+          }
+        },
+        "kraken2_default": {
+          "wall_s": 8.06,
+          "peak_rss_mb": 7050.92,
+          "score": {
+            "tp": 10,
+            "fp": 121,
+            "fn": 0,
+            "precision": 0.07634,
+            "recall": 1.0,
+            "f1": 0.14184,
+            "fp_taxids": [
+              "105612",
+              "1063",
+              "1094342",
+              "1108",
+              "118060",
+              "1282",
+              "1283",
+              "1290",
+              "1302",
+              "1303",
+              "1304",
+              "1305",
+              "1309",
+              "1311",
+              "1313",
+              "1314",
+              "1352",
+              "1378299",
+              "1390",
+              "1396",
+              "1396826",
+              "1402",
+              "1428",
+              "144",
+              "1496",
+              "1498",
+              "1515612",
+              "1520",
+              "1563633",
+              "1638",
+              "1680",
+              "1705399",
+              "1717",
+              "1721088",
+              "1747",
+              "1956",
+              "1971",
+              "2026187",
+              "2055",
+              "208962",
+              "2104",
+              "239935",
+              "2605946",
+              "2606717",
+              "263",
+              "2714036",
+              "271881",
+              "2785025",
+              "28035",
+              "28037",
+              "28141",
+              "2846258",
+              "2885357",
+              "2895522",
+              "292",
+              "292566",
+              "29385",
+              "294",
+              "2945587",
+              "2955686",
+              "29575",
+              "296745",
+              "2980099",
+              "2994495",
+              "303",
+              "3035935",
+              "3092156",
+              "311230",
+              "3137451",
+              "316",
+              "334542",
+              "33935",
+              "3428500",
+              "3428506",
+              "362",
+              "373543",
+              "40324",
+              "455432",
+              "470",
+              "47990",
+              "48296",
+              "485",
+              "486",
+              "48664",
+              "487",
+              "492670",
+              "498019",
+              "51173",
+              "515361",
+              "520",
+              "546",
+              "5476",
+              "5478",
+              "550",
+              "556533",
+              "564",
+              "571",
+              "573",
+              "582",
+              "588",
+              "615",
+              "623",
+              "624",
+              "630",
+              "644",
+              "649196",
+              "666",
+              "67287",
+              "68892",
+              "727",
+              "74315",
+              "74426",
+              "80878",
+              "817",
+              "818",
+              "837",
+              "853",
+              "862126",
+              "911092",
+              "93222",
+              "96345"
+            ],
+            "fn_taxids": []
+          }
+        },
+        "littoral_v020_scale1005": {
+          "wall_s": 2.71,
+          "peak_rss_mb": 5548.63,
+          "score": {
+            "tp": 10,
+            "fp": 2,
+            "fn": 0,
+            "precision": 0.83333,
+            "recall": 1.0,
+            "f1": 0.90909,
+            "detected": [
+              "1280",
+              "1351",
+              "1423",
+              "1613",
+              "1639",
+              "287",
+              "28901",
+              "4932",
+              "5207",
+              "562"
+            ],
+            "fp_taxids": [
+              "2846258",
+              "837"
+            ],
+            "fn_taxids": [],
+            "l1_seq": 0.16164
+          },
+          "em_converged": true,
+          "em_kkt_gap": 2.1094e-14
+        },
+        "mm2_extra_receipt": {
+          "2846258": {
+            "name": "Phietavirus Henu2",
+            "mm2_reads": 389,
+            "mean_id": 0.971
+          },
+          "837": {
+            "name": "Porphyromonas gingivalis",
+            "mm2_reads": 18,
+            "mean_id": 0.9685
+          }
+        }
+      },
+      "hmp_mock_even": {
+        "name": "hmp_mock_even",
+        "n_truth_species": 20,
+        "littoral_v020": {
+          "wall_s": 5.12,
+          "peak_rss_mb": 1792.8,
+          "score": {
+            "tp": 19,
+            "fp": 4,
+            "fn": 1,
+            "precision": 0.82609,
+            "recall": 0.95,
+            "f1": 0.88372,
+            "detected": [
+              "1063",
+              "1280",
+              "1282",
+              "1299",
+              "1309",
+              "1311",
+              "1313",
+              "1351",
+              "1520",
+              "1596",
+              "1639",
+              "1747",
+              "2026187",
+              "210",
+              "287",
+              "470",
+              "487",
+              "562",
+              "821"
+            ],
+            "fp_taxids": [
+              "2846258",
+              "40324",
+              "5476",
+              "615"
+            ],
+            "fn_taxids": [
+              "1660"
+            ]
+          },
+          "em_converged": true,
+          "em_kkt_gap": 4.4979e-09
+        },
+        "littoral_v010": {
+          "wall_s": 9.14,
+          "peak_rss_mb": 1710.64,
+          "score": {
+            "tp": 19,
+            "fp": 7,
+            "fn": 1,
+            "precision": 0.73077,
+            "recall": 0.95,
+            "f1": 0.82609,
+            "detected": [
+              "1063",
+              "1280",
+              "1282",
+              "1299",
+              "1309",
+              "1311",
+              "1313",
+              "1351",
+              "1520",
+              "1596",
+              "1639",
+              "1747",
+              "2026187",
+              "210",
+              "287",
+              "470",
+              "487",
+              "562",
+              "821"
+            ],
+            "fp_taxids": [
+              "2846258",
+              "40324",
+              "485",
+              "486",
+              "4932",
+              "5476",
+              "615"
+            ],
+            "fn_taxids": [
+              "1660"
+            ]
+          }
+        },
+        "sylph": {
+          "wall_s": 5.06,
+          "peak_rss_mb": 160.29,
+          "score": {
+            "tp": 18,
+            "fp": 0,
+            "fn": 2,
+            "precision": 1.0,
+            "recall": 0.9,
+            "f1": 0.94737,
+            "fp_taxids": [],
+            "fn_taxids": [
+              "1596",
+              "1660"
+            ]
+          }
+        },
+        "kraken2_conf01": {
+          "wall_s": 12.62,
+          "peak_rss_mb": 6988.0,
+          "score": {
+            "tp": 20,
+            "fp": 142,
+            "fn": 0,
+            "precision": 0.12346,
+            "recall": 1.0,
+            "f1": 0.21978,
+            "fp_taxids": [
+              "106654",
+              "1094342",
+              "1108",
+              "1175444",
+              "118060",
+              "1283",
+              "1290",
+              "1302",
+              "1303",
+              "1304",
+              "1305",
+              "1314",
+              "131568",
+              "1324350",
+              "1352",
+              "1378299",
+              "1396",
+              "1396826",
+              "1423",
+              "1428",
+              "1470347",
+              "1496",
+              "1498",
+              "1515612",
+              "1563633",
+              "1581557",
+              "160",
+              "1638",
+              "1670831",
+              "1680",
+              "1705399",
+              "1717",
+              "173480",
+              "1773",
+              "1809410",
+              "194196",
+              "1956",
+              "197",
+              "1971",
+              "204050",
+              "2055",
+              "207809",
+              "208962",
+              "2096",
+              "2104",
+              "212765",
+              "2280",
+              "2294034",
+              "2605946",
+              "2606717",
+              "2607663",
+              "2714036",
+              "2714855",
+              "271881",
+              "2782176",
+              "28035",
+              "28037",
+              "28141",
+              "2834459",
+              "2840183",
+              "2846258",
+              "2885357",
+              "2886936",
+              "28901",
+              "2895522",
+              "292",
+              "292566",
+              "29385",
+              "294",
+              "2945587",
+              "29575",
+              "296745",
+              "2980099",
+              "2994495",
+              "303",
+              "3033392",
+              "3035935",
+              "3036945",
+              "3071453",
+              "311230",
+              "3137451",
+              "316",
+              "334542",
+              "33871",
+              "33935",
+              "3427844",
+              "362",
+              "37930",
+              "40324",
+              "436",
+              "43674",
+              "43765",
+              "446",
+              "455432",
+              "471",
+              "47990",
+              "480418",
+              "48296",
+              "485",
+              "486",
+              "48664",
+              "4932",
+              "498019",
+              "502",
+              "51173",
+              "515361",
+              "520",
+              "5207",
+              "546",
+              "5476",
+              "5478",
+              "550",
+              "556533",
+              "564",
+              "56812",
+              "571",
+              "573",
+              "615",
+              "623",
+              "624",
+              "62609",
+              "630",
+              "644",
+              "67287",
+              "68892",
+              "716925",
+              "727",
+              "738",
+              "74315",
+              "74426",
+              "76258",
+              "80878",
+              "817",
+              "818",
+              "837",
+              "839",
+              "85085",
+              "853",
+              "862126",
+              "911092",
+              "93222",
+              "936456"
+            ],
+            "fn_taxids": []
+          }
+        },
+        "kraken2_default": {
+          "wall_s": 12.42,
+          "peak_rss_mb": 7021.77,
+          "score": {
+            "tp": 20,
+            "fp": 162,
+            "fn": 0,
+            "precision": 0.10989,
+            "recall": 1.0,
+            "f1": 0.19802,
+            "fp_taxids": [
+              "1032623",
+              "105612",
+              "106654",
+              "1094342",
+              "1108",
+              "1175444",
+              "118060",
+              "1283",
+              "1290",
+              "1302",
+              "1303",
+              "1304",
+              "1305",
+              "1314",
+              "131568",
+              "1324350",
+              "1352",
+              "1357545",
+              "1378299",
+              "1390",
+              "1396",
+              "1396826",
+              "1423",
+              "1428",
+              "144",
+              "1470347",
+              "1496",
+              "1498",
+              "1515612",
+              "1563633",
+              "1581557",
+              "160",
+              "1613",
+              "1638",
+              "1670831",
+              "1680",
+              "1705399",
+              "1717",
+              "173480",
+              "1773",
+              "1809410",
+              "194196",
+              "1956",
+              "197",
+              "1971",
+              "204050",
+              "2055",
+              "207809",
+              "208962",
+              "2096",
+              "2104",
+              "212765",
+              "2280",
+              "2294034",
+              "239935",
+              "2527691",
+              "2605946",
+              "2606717",
+              "2607663",
+              "263",
+              "2694930",
+              "2714036",
+              "2714855",
+              "271881",
+              "2782176",
+              "28035",
+              "28037",
+              "28141",
+              "2834459",
+              "2840183",
+              "2846258",
+              "2885357",
+              "2886936",
+              "28901",
+              "2895522",
+              "292",
+              "292566",
+              "29385",
+              "294",
+              "2945587",
+              "29575",
+              "2961570",
+              "296745",
+              "2980099",
+              "2994495",
+              "303",
+              "3033392",
+              "3035935",
+              "3036945",
+              "3062599",
+              "3071453",
+              "311230",
+              "3137451",
+              "316",
+              "334542",
+              "33871",
+              "33935",
+              "3427844",
+              "362",
+              "37930",
+              "40324",
+              "436",
+              "43674",
+              "43765",
+              "446",
+              "45362",
+              "455432",
+              "471",
+              "47990",
+              "480418",
+              "48296",
+              "485",
+              "486",
+              "48664",
+              "492670",
+              "4932",
+              "498019",
+              "502",
+              "51173",
+              "515361",
+              "520",
+              "5207",
+              "546",
+              "5476",
+              "5478",
+              "550",
+              "556533",
+              "564",
+              "56812",
+              "571",
+              "573",
+              "584",
+              "588",
+              "615",
+              "623",
+              "624",
+              "62609",
+              "630",
+              "644",
+              "649196",
+              "666",
+              "67287",
+              "68892",
+              "716925",
+              "727",
+              "738",
+              "74315",
+              "74426",
+              "76258",
+              "80878",
+              "813",
+              "817",
+              "818",
+              "837",
+              "839",
+              "85085",
+              "853",
+              "862126",
+              "89014",
+              "911092",
+              "93222",
+              "936456"
+            ],
+            "fn_taxids": []
+          }
+        },
+        "mm2_extra_receipt": {
+          "2846258": {
+            "name": "Phietavirus Henu2",
+            "mm2_reads": 956,
+            "mean_id": 0.9972
+          },
+          "40324": {
+            "name": "Stenotrophomonas maltophilia",
+            "mm2_reads": 445,
+            "mean_id": 0.9935
+          },
+          "5476": {
+            "name": "Candida albicans",
+            "mm2_reads": 19,
+            "mean_id": 0.9847
+          },
+          "615": {
+            "name": "Serratia marcescens",
+            "mm2_reads": 714,
+            "mean_id": 0.9945
+          }
+        }
+      },
+      "zymo_d6306_ont_16s": {
+        "name": "zymo_d6306_ont",
+        "littoral_v020": {
+          "wall_s": 4.54,
+          "peak_rss_mb": 2469.64,
+          "score": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 10,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "detected": [],
+            "fp_taxids": [],
+            "fn_taxids": [
+              "1280",
+              "1351",
+              "1423",
+              "1613",
+              "1639",
+              "287",
+              "28901",
+              "4932",
+              "5207",
+              "562"
+            ],
+            "l1_seq": 1.0
+          },
+          "em_converged": true,
+          "em_kkt_gap": 4.7806e-13
+        },
+        "littoral_v010": {
+          "wall_s": 10.87,
+          "peak_rss_mb": 1988.64,
+          "score": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 10,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "detected": [],
+            "fp_taxids": [],
+            "fn_taxids": [
+              "1280",
+              "1351",
+              "1423",
+              "1613",
+              "1639",
+              "287",
+              "28901",
+              "4932",
+              "5207",
+              "562"
+            ],
+            "l1_seq": 1.0
+          }
+        },
+        "sylph": {
+          "wall_s": 1.01,
+          "peak_rss_mb": 86.03,
+          "score": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 10,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "fp_taxids": [],
+            "fn_taxids": [
+              "1280",
+              "1351",
+              "1423",
+              "1613",
+              "1639",
+              "287",
+              "28901",
+              "4932",
+              "5207",
+              "562"
+            ]
+          }
+        },
+        "kraken2_conf01": {
+          "wall_s": 3.96,
+          "peak_rss_mb": 6436.26,
+          "score": {
+            "tp": 6,
+            "fp": 1,
+            "fn": 4,
+            "precision": 0.85714,
+            "recall": 0.6,
+            "f1": 0.70588,
+            "fp_taxids": [
+              "76258"
+            ],
+            "fn_taxids": [
+              "1423",
+              "287",
+              "4932",
+              "5207"
+            ]
+          }
+        },
+        "kraken2_default": {
+          "wall_s": 3.94,
+          "peak_rss_mb": 6409.96,
+          "score": {
+            "tp": 9,
+            "fp": 101,
+            "fn": 1,
+            "precision": 0.08182,
+            "recall": 0.9,
+            "f1": 0.15,
+            "fp_taxids": [
+              "1032623",
+              "105612",
+              "1094342",
+              "118060",
+              "1282",
+              "1283",
+              "1290",
+              "1309",
+              "1311",
+              "1313",
+              "1314",
+              "131568",
+              "1352",
+              "1378299",
+              "1390",
+              "1402",
+              "144",
+              "1496",
+              "1498",
+              "1515612",
+              "1520",
+              "1563633",
+              "158",
+              "1581557",
+              "1596",
+              "160",
+              "1638",
+              "1670831",
+              "1680",
+              "1705399",
+              "173480",
+              "1756150",
+              "1809410",
+              "197",
+              "197653",
+              "2026187",
+              "208962",
+              "212765",
+              "2294034",
+              "239935",
+              "2606717",
+              "2607663",
+              "263",
+              "2694930",
+              "2714036",
+              "2714855",
+              "271881",
+              "2785025",
+              "28035",
+              "28037",
+              "28141",
+              "2834459",
+              "2840183",
+              "2885357",
+              "2895522",
+              "292566",
+              "29385",
+              "294",
+              "2945587",
+              "29575",
+              "296745",
+              "303",
+              "3036945",
+              "3071453",
+              "3092156",
+              "3137451",
+              "316",
+              "33935",
+              "40324",
+              "446",
+              "45362",
+              "48296",
+              "48664",
+              "492670",
+              "51173",
+              "546",
+              "550",
+              "556533",
+              "564",
+              "56812",
+              "571",
+              "573",
+              "582",
+              "584",
+              "588",
+              "615",
+              "623",
+              "624",
+              "62609",
+              "630",
+              "644",
+              "666",
+              "716925",
+              "727",
+              "74315",
+              "76258",
+              "813",
+              "839",
+              "853",
+              "911092",
+              "936456"
+            ],
+            "fn_taxids": [
+              "5207"
+            ]
+          }
+        },
+        "assay_type_verified": "full-length 16S rRNA amplicon (ONT MinION, mean_len=1247 bp; 95.7% microbial reads piled into 3-18 rRNA bins per species; expected 0 whole-genome species calls)",
+        "reclassified_post_inspection": true,
+        "initial_wgs_score_v020": "0/0/10"
+      }
+    },
+    "gu2021_ont_mngs": {
+      "bioproject": "PRJNA558701",
+      "n_samples": 6,
+      "littoral_v020_total_calls": 5,
+      "littoral_v020_mm2_id70_confirmed": 4,
+      "littoral_v010_total_calls": 6,
+      "sylph_total_calls": 0,
+      "kraken2_conf01_total_calls": 12,
+      "kraken2_default_total_calls": 114,
+      "samples": [
+        {
+          "accession": "SRR12458740",
+          "n_reads": 298396,
+          "v020_calls": 3,
+          "v020_mm2_id70_confirmed": 3,
+          "v020_wall_s": 1.57,
+          "v010_calls": 3,
+          "sylph_calls": 0,
+          "k2_conf01_calls": 4,
+          "k2_default_calls": 21
+        },
+        {
+          "accession": "SRR12458758",
+          "n_reads": 286396,
+          "v020_calls": 0,
+          "v020_mm2_id70_confirmed": 0,
+          "v020_wall_s": 1.18,
+          "v010_calls": 0,
+          "sylph_calls": 0,
+          "k2_conf01_calls": 0,
+          "k2_default_calls": 10
+        },
+        {
+          "accession": "SRR12458774",
+          "n_reads": 179465,
+          "v020_calls": 1,
+          "v020_mm2_id70_confirmed": 1,
+          "v020_wall_s": 0.85,
+          "v010_calls": 2,
+          "sylph_calls": 0,
+          "k2_conf01_calls": 4,
+          "k2_default_calls": 46
+        },
+        {
+          "accession": "SRR12458784",
+          "n_reads": 158892,
+          "v020_calls": 0,
+          "v020_mm2_id70_confirmed": 0,
+          "v020_wall_s": 0.96,
+          "v010_calls": 0,
+          "sylph_calls": 0,
+          "k2_conf01_calls": 1,
+          "k2_default_calls": 8
+        },
+        {
+          "accession": "SRR12458789",
+          "n_reads": 194925,
+          "v020_calls": 1,
+          "v020_mm2_id70_confirmed": 0,
+          "v020_wall_s": 0.91,
+          "v010_calls": 1,
+          "sylph_calls": 0,
+          "k2_conf01_calls": 2,
+          "k2_default_calls": 21
+        },
+        {
+          "accession": "SRR12458816",
+          "n_reads": 332546,
+          "v020_calls": 0,
+          "v020_mm2_id70_confirmed": 0,
+          "v020_wall_s": 1.42,
+          "v010_calls": 0,
+          "sylph_calls": 0,
+          "k2_conf01_calls": 1,
+          "k2_default_calls": 8
+        }
+      ],
+      "note_SRR12458774_kp": "Klebsiella pneumoniae (801 estimated reads, 457 unique, 333/4096 bins, uniformity 0.771, 223 minimap2 map-ont reads at id>=0.70) was ascended to genus Klebsiella by the ZIP occupancy GLRT; Klebsiella oxytoca (181 reads, 104/4096 bins) remained called at species rank."
+    },
+    "miller2019_csf_v2": {
+      "bioproject": "PRJNA516289",
+      "n_samples": 8,
+      "littoral_v020_total_calls": 166,
+      "littoral_v020_mm2_confirmed": 157,
+      "littoral_v020_unconfirmed": [
+        {
+          "accession": "SRR8578913",
+          "taxid": "40324",
+          "name": "Stenotrophomonas maltophilia",
+          "mm2_reads": 2,
+          "lit_reads": 7.55
+        },
+        {
+          "accession": "SRR8578913",
+          "taxid": "2606717",
+          "name": "Antarcticirhabdus aurantiaca",
+          "mm2_reads": 0,
+          "lit_reads": 6.0
+        },
+        {
+          "accession": "SRR8578913",
+          "taxid": "1299",
+          "name": "Deinococcus radiodurans",
+          "mm2_reads": 0,
+          "lit_reads": 3.0
+        },
+        {
+          "accession": "SRR8581044",
+          "taxid": "43765",
+          "name": "Corynebacterium amycolatum",
+          "mm2_reads": 1,
+          "lit_reads": 7.34
+        },
+        {
+          "accession": "SRR8581044",
+          "taxid": "106654",
+          "name": "Acinetobacter nosocomialis",
+          "mm2_reads": 2,
+          "lit_reads": 6.57
+        },
+        {
+          "accession": "SRR8581044",
+          "taxid": "1063",
+          "name": "Cereibacter sphaeroides",
+          "mm2_reads": 1,
+          "lit_reads": 4.0
+        },
+        {
+          "accession": "SRR8581115",
+          "taxid": "1956",
+          "name": "Streptomyces diastaticus",
+          "mm2_reads": 0,
+          "lit_reads": 5.7
+        },
+        {
+          "accession": "SRR8581115",
+          "taxid": "67287",
+          "name": "Streptomyces cinnabarinus",
+          "mm2_reads": 2,
+          "lit_reads": 3.01
+        },
+        {
+          "accession": "SRR8581115",
+          "taxid": "85085",
+          "name": "Pseudarthrobacter chlorophenolicus",
+          "mm2_reads": 0,
+          "lit_reads": 3.0
+        }
+      ],
+      "littoral_v010_total_calls": 185,
+      "sylph_total_calls": 28,
+      "kraken2_conf01_total_calls": 765,
+      "kraken2_default_total_calls": 1026,
+      "samples": [
+        {
+          "accession": "SRR8578913",
+          "n_reads": 144648,
+          "v020_calls": 25,
+          "v020_mm2_confirmed": 22,
+          "v020_wall_s": 0.67,
+          "v010_calls": 29,
+          "sylph_calls": 4,
+          "k2_conf01_calls": 92,
+          "k2_default_calls": 126
+        },
+        {
+          "accession": "SRR8580948",
+          "n_reads": 303709,
+          "v020_calls": 19,
+          "v020_mm2_confirmed": 19,
+          "v020_wall_s": 0.9,
+          "v010_calls": 15,
+          "sylph_calls": 3,
+          "k2_conf01_calls": 95,
+          "k2_default_calls": 133
+        },
+        {
+          "accession": "SRR8580966",
+          "n_reads": 339245,
+          "v020_calls": 25,
+          "v020_mm2_confirmed": 25,
+          "v020_wall_s": 0.98,
+          "v010_calls": 29,
+          "sylph_calls": 3,
+          "k2_conf01_calls": 95,
+          "k2_default_calls": 136
+        },
+        {
+          "accession": "SRR8581044",
+          "n_reads": 216892,
+          "v020_calls": 19,
+          "v020_mm2_confirmed": 16,
+          "v020_wall_s": 0.65,
+          "v010_calls": 20,
+          "sylph_calls": 4,
+          "k2_conf01_calls": 76,
+          "k2_default_calls": 101
+        },
+        {
+          "accession": "SRR8581046",
+          "n_reads": 357828,
+          "v020_calls": 25,
+          "v020_mm2_confirmed": 25,
+          "v020_wall_s": 0.87,
+          "v010_calls": 29,
+          "sylph_calls": 3,
+          "k2_conf01_calls": 115,
+          "k2_default_calls": 142
+        },
+        {
+          "accession": "SRR8581069",
+          "n_reads": 150289,
+          "v020_calls": 15,
+          "v020_mm2_confirmed": 15,
+          "v020_wall_s": 0.63,
+          "v010_calls": 22,
+          "sylph_calls": 4,
+          "k2_conf01_calls": 101,
+          "k2_default_calls": 136
+        },
+        {
+          "accession": "SRR8581084",
+          "n_reads": 569913,
+          "v020_calls": 13,
+          "v020_mm2_confirmed": 13,
+          "v020_wall_s": 1.34,
+          "v010_calls": 14,
+          "sylph_calls": 3,
+          "k2_conf01_calls": 99,
+          "k2_default_calls": 126
+        },
+        {
+          "accession": "SRR8581115",
+          "n_reads": 120401,
+          "v020_calls": 25,
+          "v020_mm2_confirmed": 22,
+          "v020_wall_s": 0.8,
+          "v010_calls": 27,
+          "sylph_calls": 4,
+          "k2_conf01_calls": 92,
+          "k2_default_calls": 126
         }
       ]
     }
@@ -1713,19 +3281,26 @@
     "random_wall_s": 32.9
   },
   "em_diagnostics": {
-    "n_suites": 24,
-    "n_converged": 23,
+    "core305_n_suites": 24,
+    "core305_n_converged": 24,
+    "core305_max_kkt_gap": 7.7139e-09,
+    "all_runs_n_total": 56,
+    "all_runs_n_converged": 56,
+    "all_runs_max_kkt_gap": 9.1747e-09,
     "nan_count": 0,
     "inf_count": 0,
-    "max_delta_converged": 9.8216e-09,
-    "degenerate_amplicon_note": {
-      "dataset": "illumina_16s_v3v4_amplicon",
-      "expected_failure": true,
-      "reason": "Single-locus V3-V4 16S amplicon creates exact multi-species rank-deficient equivalence-class ties; SQUAREM-3 reaches delta at the 2,000-iteration limit and 0 species are called.",
-      "delta": 1.9299e-06,
-      "em_iterations_reached": 2000,
-      "em_limit": 2000,
+    "illumina_16s_v3v4": {
+      "em_converged": true,
+      "em_iterations": 18,
+      "em_delta": 3.6461e-14,
+      "em_kkt_gap": 5.8074e-12,
       "n_called_species": 0
+    },
+    "scale1005_zymo": {
+      "em_converged": true,
+      "em_iterations": 11,
+      "em_delta": 9.6521e-15,
+      "em_kkt_gap": 6.1069e-11
     }
   }
 }

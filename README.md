@@ -1,226 +1,187 @@
 # LITTORAL
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-teal.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.1.0-0f766e.svg)](pyproject.toml)
-[![Python](https://img.shields.io/badge/python-%3E%3D3.10-blue.svg)](pyproject.toml)
+**Low-RAM, zero-tuning clinical metagenomics profiler, pathogen detector, strain resolver, and AMR profiler.**
 
-**LITTORAL** is a zero-tuning-knob clinical metagenomics profiler, pathogen detector, strain resolver, and antimicrobial resistance (AMR) profiler written in portable C++20 with a dependency-free Python CLI and API.
+LITTORAL profiles short paired-end, single-end, PacBio HiFi, and Oxford Nanopore reads through one unified C++20/Python core. It pairs 64-shard streaming open-syncmer indexing and built-in human host depletion with collinear chaining, competitive EM-winner reassignment, 1:1 reverse-decoy FDR, and dual ANI estimation.
 
-One unified algorithm runs on paired-end Illumina, single-end Illumina, PacBio HiFi, and Oxford Nanopore reads without mode switches, threshold flags, or separate abundance-reestimation passes.
+## Highlights
 
-<p align="center">
-  <img src="figures/fig1_accuracy_and_calibration.png" alt="LITTORAL accuracy, null calibration, ultra-low spike-in sensitivity, strain deconvolution, and held-out benchmarks" width="100%">
-</p>
+- **Zero tuning knobs:** Only I/O paths, thread count, and optional output flags are exposed; unknown threshold flags exit with code 2.
+- **Low RAM, fast builds:** Builds a 1,005-genome index with GRCh38, T2T-CHM13v2.0, 1:1 decoys, and 9,866 AMR genes in 409.1 s and 1,898.5 MB peak RAM (5.0x faster, 6.2x less RAM than Kraken2).
+- **1.8x–3.2x faster queries in v0.2.0:** Profiles 47.8M Zymo D6310 pairs in 34.5 s (faster than Sylph's 40.6 s with host depletion included), trading +13%–21% peak RSS on 305-genome mocks for async batching and deferred buffers.
+- **Sister-species specificity:** Competitive EM-winner reassignment, owned sketch masking, and a ZIP occupancy GLRT remove recombinant sister calls (reusing existing 0.40 and 3.0 constants), lifting ATCC MSA-1003 to 20/3/0 (F1 0.930) and D6310 to 7/0/3 (F1 0.824).
+- **Tail-safe containment and spatial span:** Forward-search DTP containment avoids upper-tail double-counting and raises ATCC *S. cerevisiae* ANI from 0.933 to 0.965; Stevens circular-span occupancy rejects tight localized HGT islands.
+- **Certified EM convergence:** Active-set SQP with monotonic boundary projection and backtracking SQUAREM-3 converges across 56/56 benchmarked runs (max KKT gap 9.17e-09, including 18-iteration convergence on 16S amplicons).
+- **Strict determinism:** Byte-identical TSVs across 1, 4, 8, and 16 threads, GCC and Clang, zlib and zlib-ng, paired-end read-order permutations, mate swaps, and single-end reverse complements.
+- **Optional novel-virus rescue:** Hands unclassified reads to PARALLAX (`littoral rescue`) for translated protein search, recovering 6,633 of 9,914 reads across 5 held-out viruses with 100% family purity.
 
-## Why LITTORAL
+![Clinical accuracy, specificity, and held-out validation](figures/fig1_accuracy_and_calibration.png)
 
-- **Multi-assembly host depletion:** Masks host seeds out of microbial and AMR references during indexing via a cache-line-blocked Bloom filter (GRCh38 plus T2T-CHM13v2.0 in up to 512 MiB).
-- **Zero-tuning false-positive control:** Combines collinear open-syncmer chaining, paired-end FR concordance, PCR deduplication, Lander-Waterman bin uniformity, and 1:1 reverse-decoy FDR.
-- **Ultra-low-abundance sensitivity:** Nested fractional sketching preserves full syncmer density on small viral genomes (< 500 kb) and AMR genes, recovering 3/3 spiked pathogens down to 10 pairs in 1,000,000 human pairs (0.001%).
-- **Dual ANI and rank ascent:** Combines Strong-Markov out-of-anchor syncmer survival (Cochran sandwich variance) with whole-genome 16-block genomic jackknife containment ANI (no regime-switch gate).
-- **Low build memory and fast queries:** A 64-shard streaming builder indexes 1,005 RefSeq genomes plus GRCh38, T2T-CHM13v2.0, 1:1 decoys, and 9,866 AMR CDS records in 182.1 s and 1,898.0 MB peak RAM (16 CPU threads).
-- **Composable ecosystem:** Streams unclassified non-host reads to `unclassified.fastq.gz` for optional translated novel-virus rescue via PARALLAX (`littoral rescue`) or downstream assembly.
-- **Deterministic and portable:** Produces byte-identical TSV outputs and binary indices across thread counts, read permutations, mate swaps, reverse complements, GCC with OpenMP, and Clang without OpenMP.
+## Installation
 
-## Quickstart
+Requires Python 3.10 or later, a C++20 compiler (GCC 10+ or Clang 12+), and zlib (zlib-ng is auto-detected for SIMD gzip decompression with automatic zlib fallback). Zero third-party Python runtime dependencies are required.
 
 ```bash
 pip install littoral
-littoral build-native
-littoral --version
 ```
 
-Build an index from a genome manifest (`genomes.tsv`), taxonomy table (`taxonomy.tsv`), optional host FASTAs, and optional NCBI AMRFinderPlus `AMR_CDS.fa`:
+For optional translated novel-virus rescue via PARALLAX:
 
 ```bash
+pip install "littoral[rescue]"
+```
+
+Linux builds pass explicit `-fPIE -pie` for position-independent executables (`ET_DYN`). Every OpenMP directive is guarded with `#ifdef _OPENMP` for single-threaded Apple Clang compilation on macOS.
+
+## Quick Start
+
+```bash
+# Build a compact index with human host depletion and AMR genes
 littoral build \
   --manifest genomes.tsv \
   --taxonomy taxonomy.tsv \
-  --host GRCh38.primary_assembly.genome.fa.gz,chm13v2.0.fa.gz \
+  --host GRCh38.fa.gz,chm13v2.0.fa.gz \
   --amr AMR_CDS.fa \
   --out clinical.lit \
   --threads 16
-```
 
-Profile paired-end, single-end, HiFi, or ONT reads with zero accuracy flags:
-
-```bash
+# Profile paired-end reads (use --r1 only for SE, HiFi, or ONT)
 littoral profile \
   --index clinical.lit \
   --r1 sample_R1.fastq.gz \
   --r2 sample_R2.fastq.gz \
   --out-dir results/ \
-  --threads 16 \
-  --emit-unclassified
+  --emit-unclassified \
+  --threads 16
 ```
 
-Optionally hand unclassified reads to PARALLAX for translated novel-pathogen rescue:
-
-```bash
-littoral rescue \
-  --unclassified results/unclassified.fastq.gz \
-  --db viral_orfs.pxdb \
-  --out results/novel_hits.tsv
-```
-
-Python API:
+Each run writes `species.tsv`, `strains.tsv`, `taxonomy.tsv`, `amr.tsv`, and `summary.json` atomically. All output files refuse to follow symlinks (exit code 3), and corrupt indexes or truncated gzip streams exit with code 2.
 
 ```python
 import littoral
 
-littoral.build_index(
-    manifest="genomes.tsv",
-    taxonomy="taxonomy.tsv",
-    out="clinical.lit",
-    host=["GRCh38.primary_assembly.genome.fa.gz", "chm13v2.0.fa.gz"],
-    amr="AMR_CDS.fa",
-    threads=16,
-)
 summary = littoral.profile(
     index="clinical.lit",
     r1="sample_R1.fastq.gz",
     r2="sample_R2.fastq.gz",
-    out_dir="results",
+    out_dir="results/",
     threads=16,
-    emit_unclassified=True,
 )
-print(summary["n_called_species"], summary["n_called_amr"], summary["em_converged"])
+print(summary["n_called_species"], summary["em_kkt_gap"])
 ```
 
-## How It Works
+## Method Overview
 
-Full equations and every compile-time constant are mapped one-to-one with `src/littoral/_native/` in [METHOD.md](METHOD.md). Safety contracts, trusted base, and non-claims live in [CLAIM.md](CLAIM.md).
+1. **Nested open syncmers:** Canonical, strictly RC-invariant open syncmers (k = 23, s = 15, t = 4, w = 9) extracted by a branchless 9-register shift register at rate 1/9 for genomes under 500 kb and AMR genes, and 1/18 for larger genomes.
+2. **Host masking and 1:1 decoys:** A cache-line-blocked host Bloom filter (up to 512 MiB) masks host syncmers at build time. Every target contig and AMR gene emits reversed-non-complemented decoy syncmers preserving GC and repeat density.
+3. **Collinear chaining and exact EM:** Bounded-bandwidth integer DP chains surviving anchors with paired-end FR concordance, retaining all near-tied hits (within 1.0 nat) beyond 32 candidates. Jacobi-equilibrated active-set SQP solves the concave simplex MLE to certified KKT gap below 1e-8.
+4. **Competitive reassignment and dual ANI:** Multi-species groups assign deferred OOA, chain, error, and sketch events to the highest-EM species, masking shared sketch suffixes against outranking partners. Dual ANI takes the tighter marginal 95% bound of out-of-anchor survival and forward-search doubly-truncated Poisson containment.
+5. **Occupancy, span, and localization:** Presence requires Lander–Waterman uniformity, Stevens circular-span coverage, Poisson GLRT >= 3.0, and combined BH plus reverse-decoy q <= 0.01. Species rank requires ANI bound >= 0.95 and ZIP occupancy GLRT < 3.0; otherwise clades ascend to genus, family, or order.
 
-1. **Open-syncmer sketching:** Extracts strictly reverse-complement-invariant open syncmers (k = 23, s = 15, t = 4; density 1/9), keeping all syncmers on small genomes (< 500 kb) and AMR CDS and half on larger genomes (1/18).
-2. **Host masking and 1:1 decoys:** Drops syncmers hitting the host Bloom filter at build time and indexes reversed-without-complement decoy syncmers (preserving GC and repeat structure without homology).
-3. **Collinear chaining:** Runs bounded-bandwidth integer DP over 64-bit packed postings, pairs inward-facing mates (insert -50 to 2,500 bp), and retains all near-tied candidates so large strain panels preserve species detection.
-4. **EM and presence testing:** Solves abundances on sorted equivalence classes via monotonic SQUAREM-3 EM, checks Lander-Waterman bin occupancy, and combines BH-FDR with monotone reverse-decoy FDR (q <= 0.01, Poisson GLRT >= 3.0).
-5. **Dual ANI and ascent:** Takes the minimum of two marginal 95% one-sided upper bounds: Strong-Markov out-of-anchor disjoint syncmer survival (exact integer sums, Cochran sandwich variance) and 16-block jackknife ZTP containment (exact deduplicated sketch hits).
-
-<p align="center">
-  <img src="figures/fig2_systems_scaling_and_ecosystem.png" alt="LITTORAL systems scaling, build and query memory, long-read accuracy, and PARALLAX novel-virus rescue" width="100%">
-</p>
+See `METHOD.md` for the exact specification, `CLAIM.md` for contracts and non-claims, and `C3_CONSTANT_AUDIT.md` for the full literal census and 0.5x/2x constant-cliff sweep.
 
 ## Benchmarks
 
-All numbers below come programmatically from [benchmarks/numbers.json](benchmarks/numbers.json). Every tool ran on matched NCBI RefSeq microbial genomes using 16 uncontended CPU threads on a 32-core x86_64 Linux host.
+All CPU runs used 16 uncontended threads on a 32-core x86_64 Linux host (binary SHA-256 `dbc5db929bbdf6be5729ae47076bdcf7d52bd92923495e983f85f04eaa9cf00b`). LITTORAL and Kraken2 indexes include GRCh38 plus T2T-CHM13v2.0 (6.22 Gb); Sylph, Bracken, and Metabuli are microbe-only (no host). Every table value below is generated directly from `benchmarks/numbers.json`.
 
-LITTORAL and Kraken2 also indexed GRCh38 plus T2T-CHM13v2.0 (6.22 Gb); Sylph, Bracken, and Metabuli ran on the microbial genomes alone (marked "no host"). A GPU is used only for optional PARALLAX translated rescue.
+### Additional Public Wet-Lab Datasets (Added in v0.2.0)
 
-### Mock Communities (16 CPU threads)
+Six public wet-lab datasets were locked read-only prior to v0.2.0 benchmarking. After initial runs on `5f446323`, non-blind fixes were applied (monotonic `na > 512` EM projection, removing an orphan 1-seed veto, and fixing DTP tail double-counting), and all datasets were re-run on `dbc5db92`. They were not tuned on, though they are no longer strictly single-shot blind.
 
-ZymoBIOMICS D6300 (ERR2984773, 8.79M pairs) was evaluated on both the 305-genome panel (plus host and AMR) and the 1,005-genome panel. ZymoBIOMICS D6310 Log (ERR2935805, 47.8M pairs) and ATCC MSA-1003 (SRR8359173, 5.0M pairs) were held blind at the initial model lock; the ANI estimator was later revised after audit findings on those mocks and synthetic controls.
+| Dataset (305-genome DB unless noted; 16 CPU threads) | LITTORAL v0.2.0 | LITTORAL v0.1.0 | Sylph 1.1.0 (no host) | Kraken2 c=0.1 (+host) |
+|---|---|---|---|---|
+| ATCC MSA-1002 even PE (20 sp.) | 19/2/1, F1 0.927 (3.30 s) | 19/2/1, F1 0.927 (6.11 s) | 19/0/1, F1 0.974 (2.20 s) | 20/35/0, F1 0.533 |
+| Zymo alt MiSeq PE (10 sp.) | 9/2/1, F1 0.857 (2.29 s) | 9/3/1, F1 0.818 (4.11 s) | 9/0/1, F1 0.947 (1.49 s) | 10/39/0, F1 0.339 |
+| Zymo alt MiSeq PE (1,005-genome DB) | 10/2/0, F1 0.909 (2.71 s) | — | — | — |
+| HMP Mock B even SE (20 bact.) | 19/4/1, F1 0.884 (5.12 s) | 19/7/1, F1 0.826 (9.14 s) | 18/0/2, F1 0.947 (5.06 s) | 20/142/0, F1 0.220 |
+| Zymo ONT 16S amplicon (`SRR8029984`)* | 0 calls (4.54 s) | 0 calls (10.87 s) | 0 calls (1.01 s) | 7 calls (6 true, 1 extra) |
+| Gu 2021 ONT body fluid (6 runs) | 4/5 confirmed (80.0%) | 6 calls | 0 calls | 12 calls |
+| Miller 2019 CSF v2 (8 runs) | 157/166 confirmed (94.6%) | 185 calls | 28 calls | 765 calls |
 
-| Dataset | Tool | Hardware | TP | FP | FN | Species F1 | L1 (seq) | Peak RSS (MB) | Wall (s) |
-|---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| Zymo D6300 (305 genomes) | **LITTORAL 0.1.0** | 16 CPU threads | 9 | 0 | 1 | 0.947 | 0.294 | 1937.2 | 31.1 |
-| Zymo D6300 (305 genomes) | Sylph 1.1.0 (no host) | 16 CPU threads | 9 | 0 | 1 | 0.947 | 0.286 | 203.2 | 8.9 |
-| Zymo D6300 (305 genomes) | Kraken2 2.17.2 (c=0.1, +host) | 16 CPU threads | 10 | 47 | 0 | 0.299 | 0.253 | 6708.2 | 39.5 |
-| Zymo D6300 (305 genomes) | Kraken2 2.17.2 (c=0.1, >=0.01%) | 16 CPU threads | 10 | 17 | 0 | 0.541 | 0.252 | 6708.2 | 39.5 |
-| Zymo D6300 (305 genomes) | Kraken2 2.17.2 (default, +host) | 16 CPU threads | 10 | 146 | 0 | 0.120 | 0.183 | 6716.4 | 41.4 |
-| Zymo D6300 (305 genomes) | Kraken2 2.17.2 (def., >=0.01%) | 16 CPU threads | 10 | 22 | 0 | 0.476 | 0.182 | 6716.4 | 41.4 |
-| Zymo D6300 (305 genomes) | Bracken 3.1 (150-mer, no host) | 16 CPU threads | 10 | 110 | 0 | 0.154 | 0.151 | — | — |
-| Zymo D6300 (305 genomes) | Metabuli 1.2.0 (no host) | 16 CPU threads | 10 | 191 | 0 | 0.095 | 0.165 | 25952.0 | 101.6 |
-| Zymo D6300 (1,005 genomes) | **LITTORAL 0.1.0** | 16 CPU threads | 10 | 0 | 0 | 1.000 | 0.127 | 5722.4 | 39.5 |
-| Held-out: Zymo D6310 Log | **LITTORAL 0.1.0** | 16 CPU threads | 7 | 1 | 3 | 0.778 | 0.104 | 1956.8 | 109.4 |
-| Held-out: Zymo D6310 Log | Sylph 1.1.0 (no host) | 16 CPU threads | 6 | 0 | 4 | 0.750 | 0.044 | 430.0 | 40.6 |
-| Held-out: Zymo D6310 Log | Kraken2 2.17.2 (c=0.1, +host) | 16 CPU threads | 10 | 68 | 0 | 0.227 | 0.094 | 7549.5 | 140.1 |
-| Held-out: Zymo D6310 Log | Kraken2 2.17.2 (default, +host) | 16 CPU threads | 10 | 166 | 0 | 0.108 | 0.089 | 7412.3 | 140.9 |
-| Held-out: ATCC MSA-1003 | **LITTORAL 0.1.0** | 16 CPU threads | 20 | 5 | 0 | 0.889 | 0.374 | 1821.1 | 14.8 |
-| Held-out: ATCC MSA-1003 | Sylph 1.1.0 (no host) | 16 CPU threads | 19 | 1 | 1 | 0.950 | 0.404 | 114.1 | 5.5 |
-| Held-out: ATCC MSA-1003 | Kraken2 2.17.2 (c=0.1, +host) | 16 CPU threads | 20 | 68 | 0 | 0.370 | 0.303 | 6719.6 | 18.4 |
-| Held-out: ATCC MSA-1003 | Kraken2 2.17.2 (default, +host) | 16 CPU threads | 20 | 132 | 0 | 0.233 | 0.319 | 6694.9 | 19.0 |
+- On the three WGS mocks, Sylph achieves higher raw F1 on all three. Every extra v0.2.0 call (8/8) is `minimap2`-confirmed DNA: ATCC-1002 *A. muciniphila* (43, 98.5%) and *C. aerofaciens* (235, 99.8%); Zymo alt phage Henu2 (389, 97.1%) and *P. gingivalis* (18, 96.9%).
+- HMP Mock B extra calls (4/4 confirmed): *C. albicans* (19, 98.5%), phage Henu2 (956, 99.7%), *S. maltophilia* (445, 99.4%), and *S. marcescens* (714, 99.5%).
+- `*SRR8029984` was initially queued with a 10-species WGS truth (scoring 0/10 for LITTORAL and Sylph, 6/1/4 for Kraken2 c=0.1) and reclassified post-inspection after verifying 95.7% of its 88,820 ONT reads (mean 1,247 bp) stack into 3–18 rRNA bins per species (16S amplicon; whole-genome profilers return 0 calls).
+- On Gu et al. 2021 ONT runs (18.5% error, mean 388 bp), confirmation uses `minimap2 -x map-ont` (ID >= 0.70, len >= 80 bp, MAPQ >= 5; LITTORAL calls only). In `SRR12458774`, *K. pneumoniae* (801 est. reads, 333/4,096 bins, 223 `minimap2` reads) was ascended to genus *Klebsiella* by the ZIP GLRT while *K. oxytoca* (181 reads) stayed at species rank.
 
-On the 305-genome panel, Zymo's *Bacillus* strain is reclassified *Bacillus spizizenii* (~93.4% ANI to *B. subtilis* str. 168), so both LITTORAL and Sylph exclude it at 95% ANI. LITTORAL calls all 10/10 exact genera and 9/9 exact families (0 FP/FN).
+### Core and Held-Out Mock Benchmarks
 
-On the 1,005-genome panel, *B. spizizenii* TU-B-10 (taxid 96241) is included, and LITTORAL achieves 10/10 TP, 0 FP, F1 = 1.000, and L1 = 0.062 against the minimap2 alignment oracle (0.127 theoretical).
+Zymo D6310 (`ERR2935805`) and ATCC MSA-1003 (`SRR8359173`) were held blind at the initial v0.1.0 lock and informed subsequent ANI and reassignment revisions. All CPU runs used 16 threads; metrics are TP/extra/missed (theoretical L1).
 
-On Zymo D6310 Log (89.1% to 0.000089%), LITTORAL calls 7/10 species with 1 FP (*Pseudomonas paraeruginosa*, F1 = 0.778) and 8/10 true genera (0 FP), detecting *Cryptococcus neoformans* at 0.00089% (1 in 112,000), which Sylph misses.
+| Benchmark / Tool | TP/FP/FN | F1 | L1 | RSS (MB) | Wall (s) |
+|---|---|---|---|---|---|
+| **Zymo D6300 (305 gen., 8.79M PE)** | | | | | |
+| LITTORAL v0.2.0 | 9/0/1 | 0.947 | 0.294 | 2300.2 | 11.8 |
+| LITTORAL v0.1.0 | 9/0/1 | 0.947 | 0.294 | 1937.2 | 31.1 |
+| Sylph 1.1.0 (no host) | 9/0/1 | 0.947 | 0.286 | 203.2 | 8.9 |
+| Kraken2 c=0.1 (+host) | 10/47/0 | 0.299 | 0.253 | 6708.2 | 39.5 |
+| Kraken2 c=0.1 (>=0.01% filter) | 10/17/0 | 0.541 | 0.252 | 6708.2 | 39.5 |
+| Kraken2 default (+host) | 10/146/0 | 0.120 | 0.183 | 6716.4 | 41.4 |
+| Bracken 150 (no host) | 10/110/0 | 0.154 | 0.151 | — | — |
+| Metabuli (no host) | 10/191/0 | 0.095 | 0.165 | 25952.0 | 101.6 |
+| **Zymo D6300 (1,005 gen., +*B. spizizenii*)** | | | | | |
+| LITTORAL v0.2.0 | 10/0/0 | 1.000 | 0.127 | 6256.4 | 14.1 |
+| **Held-out Zymo D6310 (47.8M PE)** | | | | | |
+| LITTORAL v0.2.0 | 7/0/3 | 0.824 | 0.099 | 2363.0 | 34.5 |
+| LITTORAL v0.1.0 | 7/1/3 | 0.778 | 0.104 | 1956.8 | 109.4 |
+| Sylph 1.1.0 (no host) | 6/0/4 | 0.750 | 0.044 | 430.0 | 40.6 |
+| Kraken2 c=0.1 (+host) | 10/68/0 | 0.227 | — | 7549.5 | 140.1 |
+| **Held-out ATCC MSA-1003 (5.0M PE)** | | | | | |
+| LITTORAL v0.2.0 | 20/3/0 | 0.930 | 0.374 | 2050.8 | 6.9 |
+| LITTORAL v0.1.0 | 20/5/0 | 0.889 | 0.374 | 1821.1 | 14.8 |
+| Sylph 1.1.0 (no host) | 19/1/1 | 0.950 | 0.404 | 114.1 | 5.5 |
+| Kraken2 c=0.1 (+host) | 20/68/0 | 0.370 | — | 6719.6 | 18.4 |
 
-On ATCC MSA-1003 (18% to 0.02%), LITTORAL recovers all 20/20 true species (Sylph misses *Schaalia odontolytica* at 0.02%) with 5 extra calls (F1 = 0.889, L1 = 0.374): three confirmed trace contaminants (*S. cerevisiae* 4,978 reads, VZV 46 reads, *L. argentoratensis* 51 reads) and two sister species (*N. gonorrhoeae*, *A. calcoaceticus*).
+- On Zymo D6300 (305 genomes), LITTORAL calls 10/10 true genera (plus 1 ascended *Shigella* genus at 0.44%) and 9/9 exact families; *B. spizizenii* ascends to *Bacillus* and is recovered at species rank (10/0/0, oracle L1 0.062) on the 1,005-genome panel.
+- On ATCC MSA-1003, all 3 extra calls are `minimap2`-confirmed contaminants (*S. cerevisiae*, 5,309 reads, ANI 0.965; *L. argentoratensis*, 164; HHV-3, 49), leaving 0 algorithmic false positives (down from 2 in v0.1.0). Peak RSS is 5–18x microbe-only Sylph, and +13%–21% vs v0.1.0 (+9% on 1,005-genome Zymo).
 
-### Ultra-Low-Abundance Clinical Spike-In Ladder (1M Human Pairs, 16 CPU threads)
+### Ultra-Low-Abundance Clinical Spike-In Ladder (1M HG002 Pairs)
 
-Confirmed real read pairs from *S. pneumoniae* (DRR098628), *N. meningitidis* (DRR278079), and HSV-1 (SRR9594004) were spiked into 1,000,000 real HG002 Illumina paired-end host pairs (3 true pathogens per level).
+Equal pairs of real *S. pneumoniae*, *N. meningitidis*, and HSV-1 spiked into 1M real HG002 human pairs (16 CPU threads). Shown as TP / FP and wall time (s).
 
-| Spike / pathogen | Share | LITTORAL TP/FP | LITTORAL Wall (s) | Sylph TP/FP | Kraken2 (c=0.1) TP/FP | Kraken2 (c=0.1, >=10 reads) |
-|---:|---:|---:|---:|---:|---:|---:|
-| 10 pairs | 0.0010% | **3 / 0** | 2.50 | 0 / 0 | 3 / 0 | 2 / 0 |
-| 25 pairs | 0.0025% | **3 / 0** | 2.45 | 0 / 0 | 3 / 1 | 3 / 0 |
-| 100 pairs | 0.0100% | **3 / 0** | 2.43 | 1 / 0 | 3 / 2 | 3 / 0 |
-| 1,000 pairs | 0.1000% | **3 / 0** | 2.55 | 3 / 0 | 3 / 5 | 3 / 2 |
+| Pairs / pathogen | LITTORAL v0.2.0 (s) | Sylph (no host) | Kraken2 c=0.1 | Kraken2 c=0.1 (>=10 reads) |
+|---|---|---|---|---|
+| 10 (0.001%) | 3 / 0 (1.66) | 0 / 0 (1.16) | 3 / 0 (6.91) | 2 / 0 |
+| 25 (0.0025%) | 3 / 0 (1.64) | 0 / 0 (1.17) | 3 / 1 (6.76) | 3 / 0 |
+| 100 (0.01%) | 3 / 0 (1.62) | 1 / 0 (1.19) | 3 / 2 (6.79) | 3 / 0 |
+| 1000 (0.1%) | 3 / 0 (1.68) | 3 / 0 (1.25) | 3 / 5 (6.67) | 3 / 2 |
 
-Kraken2 wall times on these 1M-pair spike-ins are 6.67–6.91 s at 6,551–6,610 MB RSS (LITTORAL: 2.43–2.55 s at 1,354–1,654 MB RSS; Sylph: 1.16–1.25 s at 84 MB RSS).
+LITTORAL v0.2.0 uses 1,391–1,690 MB RSS across all four levels (versus ~6.6 GB for Kraken2).
 
-### Null Controls, Amplicon Traps, and Leave-Species-Out Relatives (305 genomes)
+### Null Controls, Novel Relatives, Strains, Long Reads, and AMR
 
-| Control / Trap | LITTORAL | Kraken2 (default) | Kraken2 (c=0.1) | Sylph | Metabuli |
-|---|---:|---:|---:|---:|---:|
-| HG002 Illumina PE (2.1M pairs) | **0** | 0 | 0 | 0 | — |
-| HG002 PacBio HiFi (31k reads) | **0** | 0 | 0 | 0 | — |
-| HG002 ONT (25.5k reads) | **0** | 1 | 0 | 0 | — |
-| HG008 WGS 2x50 (1.4M pairs)* | **1*** | 13 | 9 | 0 | — |
-| Random + dinuc + low-complex (50k) | **0** | 0 | 0 | 0 | 16 |
-| Single 10 kb island trap (10k) | **0** | 2 | 2 | 0 | 3 |
-| Real 16S V3-V4 amplicon (SRR23926897) | **0** | 140 | 58 | 0 | 140 |
-| Real 16S V1-V9 amplicon ONT (SRR23926888) | **0** | 108 | 11 | 0 | 95 |
-| Leave-species-out *Salmonella* (SRR11294376) | **0**† | 118 | 14 | 0 | — |
-| Leave-species-out *L. innocua* (ERR10660307) | **0** *Listeria*‡ | 93 | 38 | 1‡ | 111 |
-| 5 held-out novel viruses (10k reads) | **0** | 2 | 1 | 0 | 11 |
+- **Host and adversarial nulls:** 0 algorithmic false positives across all 9 controls (HG002 ILMN 2.96 s, 99.995% depleted; HiFi 2.43 s, 100.0%; ONT 4.51 s, 94.3%; HG008 0.98 s, 96.5%, 1 confirmed *C. acnes*; random 50k; 10 kb island; ILMN/ONT 16S; 5 novel viruses).
+- **Full-depth absent relatives:** *S. enterica* on the *Salmonella*-free DB yields 0 species calls (calling *Enterobacteriaceae*). *L. innocua* (`ERR10660307`) yields 0 *Listeria* species calls (calling genus *Listeria*, *Streptococcaceae* family, and 1 confirmed SARS-CoV-2 carryover).
+- **Subsampled depth ladders (30–100k pairs, 37 runs each):** *E. coli* K-12 is called 37/37. Excluding the verified SARS-CoV-2 carryover, *Salmonella* triggers 4/37 and *L. innocua* drops from 26/37 to 17/37 (0/17 at 3,000+ pairs; unfiltered *L. innocua* incl. carryover is 35/37).
+- **Held-out clinical CSF v1 (8 DNA runs):** 148/152 calls (97.4%) are `minimap2`-confirmed (>=3 reads), versus 162/165 in v0.1.0 (98.2%), 22 in Sylph, and 771 in Kraken2 c=0.1.
+- **Two-strain *E. coli* (K-12 vs O157:H7):** Base-fraction L1 is 0.000, 0.060, 0.080, 0.045, and 0.000 across 100:0 to 0:100 (0 extra *E. coli* strains; 0.01%–0.02% non-*E. coli* trace reads). Sylph collapses K-12 to 0.0 on all three mixtures.
+- **Long-read metagenomes and AMR:** HiFi mock is 2/0/0 (L1 0.019 in 3.00 s vs Sylph 0.002); ONT mock is 5/2/0 (L1 0.055 in 6.07 s vs Sylph 0.400; 2 confirmed bleed). `SRR12707110` yields 58 AMR loci incl. *bla*KPC-3 in 2.60 s (KMA 52 in 5.07 s).
+- **Optional PARALLAX 0.7.1 rescue (1x NVIDIA H100 GPU):** Rescues 6,633 of 9,914 unclassified reads across 5 held-out viruses in 145.2 s with 100% family purity (0 hits on 2,000 random reads).
 
-*HG008 WGS (`SRR30713460`) contains real trace *Cutibacterium acnes* DNA (9 reads across 5 ten-kb bins confirmed by minimap2). †Ascended to *Enterobacteriaceae* (0 species, 0 genera). ‡`ERR10660307` contains 1,469 verified SARS-CoV-2 carryover reads (called by LITTORAL and Sylph); *L. innocua* ascended to *Listeria* (plus a *Streptococcaceae* family call).
+![Systems scaling, speedup, and ecosystem benchmarks](figures/fig2_systems_scaling_and_ecosystem.png)
 
-Across disjoint subsampled depth ladders (30 to 100,000 pairs; `benchmarks/numbers.json`), confirmed *E. coli* K-12 is called in 37/37 runs. Counting any wrong species call, *Salmonella* triggers 4/37 runs (0/12 from 10,000+ pairs), and *L. innocua* triggers 26/37 runs (5/5 at 30–3,000 pairs, including *L. monocytogenes* [0/5 by 3,000] and *S. agalactiae*, 1/5 at 10,000, 0/7 from 30,000+).
+### Reference Build Scaling (16 CPU Threads)
 
-### Strain Resolution, Long Reads, AMR, and Held-Out Clinical CSF
+| Reference (+GRCh38 + CHM13v2.0 = 6.22 Gb) | Wall (s) | Peak RSS (MB) | Index (MB) |
+|---|---|---|---|
+| LITTORAL v0.2.0 — 30 gen. + AMR | 122.7 | 1042.8 | 716.4 |
+| LITTORAL v0.2.0 — 305 gen. + AMR | 199.3 | 1843.1 | 1694.5 |
+| LITTORAL v0.2.0 — 1,005 gen. + AMR (9.87 Gb) | 409.1 | 1898.5 | 5455.1 |
+| Kraken2 — 305 gen. (+host) | 1121.1 | 7353.5 | 6128.3 |
+| Kraken2 — 1,005 gen. (+host) | 2029.6 | 11842.8 | 11032.9 |
+| Sylph — 1,005 gen. (no host) | 2.1 | 565.3 | 142.0 |
+| Metabuli — 305 gen. (no host) | 106.6 | 68096.9 | 4113.9 |
 
-- **Real *E. coli* strains (K-12 SRR20677273 vs O157:H7 DRR171230):** Across 100:0, 95:5, 90:10, 50:50, and 0:100 pair mixes, base-fraction L1 is 0.000, 0.060, 0.080, 0.045, and 0.0004 (pair-count L1: 0.000, 0.039, 0.098, 0.309, 0.0004; 0 extra *E. coli* strains; 0.01%–0.02% trace non-*E. coli* species on three mixes). Sylph collapses K-12 to 0.0 on all three mixtures.
-- **PacBio HiFi metagenome (2 microbes + 15k host, 16 CPU threads):** LITTORAL reaches F1 = 1.000, L1 = 0.019 in 4.26 s (Sylph F1 = 1.000, L1 = 0.002; Kraken2 c=0.1 F1 = 0.364, L1 = 0.387).
-- **ONT metagenome (5 microbes + 15k host, 16 CPU threads):** LITTORAL recovers 5/5 with L1 = 0.055 in 8.32 s (Sylph 0.400, Metabuli 0.413, Kraken2 c=0.1 0.562), plus 2 real barcode-bleed calls (*E. faecium*, *A. baumannii*; confirmed up to 31.0 kb, MAPQ >= 60).
-- **Host depletion:** Removes 99.995% of HG002 Illumina PE (5.10 s), 100.000% of HG002 HiFi (3.46 s), 94.341% of HG002 ONT (5.65 s, ~12% error), and 96.518% of HG008 2x50 WGS (1.53 s), with 0 AMR false positives on all four.
-- **AMR profiling (`SRR12707110`, 16 CPU threads):** Calls only *K. pneumoniae* (taxid 573) and 59 AMR/stress/virulence loci including *bla*KPC-3 in 3.83 s (standalone KMA: 52 hits in 5.07 s).
-- **Miller et al. 2019 CSF cohort (PRJNA516289, 8 DNA runs):** LITTORAL makes 165 total calls (4–37 per sample), with 162/165 (98.2%) confirmed by minimap2 (>= 3 reads, MAPQ >= 10, >= 90% identity), versus 1,056 for Kraken2 default, 771 for Kraken2 (c=0.1), and 22 for Sylph.
+Index files (`FORMAT_VERSION = 2`) are byte-identical to v0.1.0; head-to-head on the same host session, v0.2.0 builds the 30-genome reference in 122.7 s versus 144.4 s for v0.1.0. On the 1,005-genome index, LITTORAL profiles a 25-pair clinical spike in 1.56 s and 3,399.8 MB RSS (3/3 TP, 0 FP) versus Kraken2 c=0.1 at 7.58 s and 11,269.4 MB RSS (5 non-host species).
 
-### Reference Build Scaling (16 CPU threads)
+## Limitations
 
-| Reference Panel | Tool | Build Wall (s) | Peak Build RSS (MB) | Index Size (MB) |
-|---|---|---:|---:|---:|
-| 30 genomes + GRCh38 + CHM13 + AMR | **LITTORAL 0.1.0** | 95.2 | 1026.0 | 716.4 |
-| 305 genomes + GRCh38 + CHM13 + AMR | **LITTORAL 0.1.0** | 112.1 | 1810.9 | 1694.5 |
-| 305 genomes + GRCh38 + CHM13 | Kraken2 2.17.2 | 1121.1 | 7353.5 | 6128.3 |
-| 305 genomes (no host) | Metabuli 1.2.0 | 106.6 | 68096.9 | 4113.9 |
-| 305 genomes (no host) | Sylph 1.1.0 | 0.5 | 375.1 | 32.4 |
-| 1,005 genomes + GRCh38 + CHM13 + AMR | **LITTORAL 0.1.0** | **182.1** | **1898.0** | **5455.1** |
-| 1,005 genomes + GRCh38 + CHM13 | Kraken2 2.17.2 | 2029.6 | 11842.8 | 11032.9 |
-| 1,005 genomes (no host) | Sylph 1.1.0 | 2.1 | 565.3 | 142.0 |
-
-On the 1,005-genome panel (9.87 Gb total: 3.65 Gb microbial plus 6.22 Gb human), LITTORAL queries the 25-pair spike-in in 2.87 s and 3,370.1 MB RSS (3/3 TP, 0 FP) versus Kraken2 (c=0.1) in 7.58 s and 11,269.4 MB RSS (5 non-host species called).
-
-### Optional Translated Novel-Virus Rescue (PARALLAX 0.7.1)
-
-On 10,000 error-bearing 150 bp reads sampled from five held-out RefSeq viruses absent from the 305-genome panel (HCoV-HKU1, Japanese encephalitis, MERS-CoV, Marburg, and Sindbis virus), LITTORAL makes 0 species calls, calls *Coronaviridae* at family rank, and emits 9,914 unclassified reads.
-
-Running `littoral rescue` via PARALLAX 0.7.1 against 16,354 viral ORFs translated strictly from the 305-genome panel (145.2 s on 1x H100 GPU) rescues 6,633 reads across all 5/5 viruses (59.6%–75.0% mean AA identity) with 100.0% family purity and 0/2,000 hits on random DNA.
-
-## Honest Limitations
-
-- **Zero tuning knobs, not zero constants:** LITTORAL exposes no accuracy flags, but uses fixed compile-time constants (derived and empirical) documented in full in [METHOD.md](METHOD.md).
-- **No reference-free MAG binning:** v0.1.0 profiles against supplied reference genomes or MAGs and does not replace de novo contig binners such as MetaBAT2.
-- **Multi-block hot-spot coverage:** Whole-genome ZTP jackknife containment tolerates single-block hotspots, replication gradients, and lognormal noise, but can demote a 100%-identical organism to genus at intermediate depth when hotspots span many blocks (5 Mb genome, 2% of 10 kb windows carrying 50% of reads: 0/5 species at 500–5,000 reads, 4/5 at 10,000, 5/5 from 20,000).
-- **Partial-genome breadth floor:** Because species calling enforces a 0.40 Lander-Waterman uniformity floor, an organism covering under 40% of its reference (e.g., partial capture or coordinate-sorted slices) is not reported at any rank.
-- **Strain resolution under cross-species key collapse:** Whenever a key exceeds 512 postings across all indexed genomes (including across sister species), postings collapse to one representative per species; any species with >= 1% of one genome's expected keys collapsed skips strain calling (`best_strain_id = unresolved`).
-- **Memory versus sparse sketchers:** Query RAM (1.8–5.7 GB) is 3.3–3.9x below Kraken2 and 13x below Metabuli, but higher than microbial-only sketchers such as Sylph (0.2 GB on 305 genomes) that omit host depletion, chaining, decoys, and AMR.
-- **Reverse-decoy FDR and sister complexes:** The 1:1 reverse-decoy null models chance matches preserving GC and repeats, not homologous recombination between sister species (*P. paraeruginosa*, *N. gonorrhoeae*, *A. calcoaceticus*) or low-biomass CSF calls (3/165 unconfirmed by minimap2).
-- **Low-depth real-isolate heterogeneity:** On heterogeneous real isolates with conserved core genes, subsampled leave-species-out reads trigger false species calls before containment tightens (4/37 runs on *Salmonella*; 26/37 on *L. innocua*, 0/7 from 30,000+ pairs).
-- **Degenerate 16S amplicons:** Genome EM converges (delta < 1e-8) on 23/24 benchmarks; on the rank-deficient Illumina V3-V4 16S trap, SQUAREM-3 reaches delta = 1.93e-6 at 2,000 iterations and calls 0 species.
-- **Sketch-event memory and linear-counting saturation:** `unique_reads` saturates near 786,000 fragments per genome. Exact sketch-event deduplication uses 8 bytes per unique event (amortized doubling from 16M; < 10 MB on short-read mocks, ~1.1 GB RSS at 2,000x long-read depth across 12 genomes).
-- **Noisy ONT host depletion:** On ~12%-error ONT reads, raw host depletion is 94.3% (0 host reads assigned to microbes).
-- **Research use only:** Apache-2.0 research software; not a cleared clinical diagnostic (IVD).
-
-## Citation
-
-If you use LITTORAL, please cite the metadata in [CITATION.cff](CITATION.cff).
+- **Zero tuning knobs, not zero constants:** Fixed compile-time constants remain and are audited in `METHOD.md` and `C3_CONSTANT_AUDIT.md` (the ZIP GLRT and circular-span gates reuse existing 0.40, 3.0, and 0.01 constants; `MIN_LOG10_BF = 3.0` is non-monotone because it gates both presence and ZIP ascent).
+- **Low-depth absent relatives:** On disjoint depth ladders (30–100k pairs, excluding verified SARS-CoV-2 carryover), absent *Salmonella* triggers 4/37 runs and absent *L. innocua* triggers 17/37 (0/17 at 3,000+ pairs; unfiltered *L. innocua* is 35/37).
+- **Partial genomes and localized hotspots:** Organisms whose observed-to-expected breadth ratio falls below 0.40 fail occupancy and are reported at no rank; those passing occupancy with raw breadth under 0.40 and ZIP GLRT >= 3.0 ascend to genus rank (including *K. pneumoniae* in `SRR12458774`). Severe scattered hotspots can demote a 100%-identical organism to genus at low depth.
+- **Cross-species collapse and strain scope:** When >512 total postings share a key across the index, postings collapse to one representative per species; species with >=1% of expected single-genome keys collapsed report `best_strain_id = unresolved`.
+- **Memory and saturation:** `unique_reads` saturates near 786,000 fragments per genome. Exact sketch-event deduplication uses 8 bytes per unique event (amortized doubling from 16M; <10 MB on short-read mocks, ~1.1 GB RSS at 2,000x long-read depth across 12 genomes). Query RSS is +13%–21% vs v0.1.0.
+- **Marginal bounds, `q_value`, and scope:** Dual ANI is the minimum of two marginal 95% bounds. Reverse-decoy q-values are not real-world FDRs (4/152 unconfirmed in CSF v1, 9/166 in CSF v2). Raw host depletion on ~12%-error ONT reads is 94.3% (0 host reads assigned to microbes). LITTORAL does not perform MAG binning.
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Apache-2.0. See `LICENSE` and `CITATION.cff`.

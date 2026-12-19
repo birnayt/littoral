@@ -24,22 +24,24 @@ struct Anchor {
 struct ReadChain {
     uint32_t entity_key; // (is_decoy << 20) | entity_id
     uint8_t orient;      // 0=fwd, 1=rev
-    uint8_t pad;
+    uint8_t has_tb;      // 1 if multi-anchor target chain recorded traceback for lazy OOA
     uint16_t start_bin;
     uint16_t end_bin;
-    uint16_t pad2;
+    uint16_t pad2;       // sketch count in sketch_pool
     int32_t score;
     uint32_t n_seeds;
     uint32_t ref_start;
     uint32_t ref_end;
     uint32_t q_span;
     uint32_t anchor_end_idx;
-    uint32_t ooa1_y2;
-    uint32_t ooa1_e2;
-    uint32_t ooa2_y2;
-    uint32_t ooa2_e2;
-    uint32_t all_y2;
-    uint32_t all_e2;
+    uint32_t tb_begin;
+    uint32_t tb_len;
+};
+
+struct ChainOoa {
+    uint32_t ooa1_y2 = 0, ooa1_e2 = 0;
+    uint32_t ooa2_y2 = 0, ooa2_e2 = 0;
+    uint32_t all_y2 = 0, all_e2 = 0;
 };
 
 struct FragHit {
@@ -61,6 +63,9 @@ struct FragHit {
     uint32_t sketch_end;
     uint32_t ani_y4;
     uint32_t ani_e4;
+    int32_t c1_idx;
+    int32_t c2_idx;
+    uint8_t pick_is_r1;
 };
 
 struct ChainScratch {
@@ -76,6 +81,8 @@ struct ChainScratch {
     std::vector<uint32_t> sketch_pool; // stores (syncmer key suffix) for traceback
     std::vector<std::pair<uint32_t, uint32_t>> chain_anchor_spans; // indices into traceback
     std::vector<uint32_t> tb_sync_idx;
+    std::vector<uint32_t> hit_mark;
+    uint32_t hit_gen = 0;
 };
 
 inline bool chain_better(const ReadChain& a, const ReadChain& b) noexcept {
@@ -118,60 +125,77 @@ inline uint32_t count_uncond_disjoint2(const std::vector<Syncmer>& syncs,
 // Conditioning on the first r matched anchors being a stopping time, only syncmers strictly AFTER
 // (pos >= stop_pos + K_MER) in the forward pass — or strictly BEFORE (pos + K_MER <= stop_pos) in
 // the reverse pass — are unbiasedly independent of the stopping time.
-inline void count_ooa_strong_markov(const std::vector<Syncmer>& syncs,
-                                    const std::vector<uint8_t>& is_host,
-                                    bool dense,
-                                    const std::vector<uint32_t>& chain_q,
-                                    uint32_t& ooa1_y2, uint32_t& ooa1_e2,
-                                    uint32_t& ooa2_y2, uint32_t& ooa2_e2,
-                                    uint32_t& all_y2, uint32_t& all_e2) noexcept {
-    const uint64_t thresh_base = threshold_from_frac(FRAC_BASE);
+inline ChainOoa count_ooa_lazy(const std::vector<Syncmer>& syncs,
+                               const std::vector<uint8_t>& is_host,
+                               bool dense,
+                               const uint32_t* tb_idx, uint32_t tb_len,
+                               std::vector<uint32_t>& hit_mark, uint32_t& hit_gen) noexcept {
+    ChainOoa out{};
     const size_t ns = syncs.size();
-    const size_t m = chain_q.size();
-    auto is_hit = [&](uint32_t pos) noexcept -> bool {
-        return std::binary_search(chain_q.begin(), chain_q.end(), pos);
-    };
-    auto scan_fwd = [&](int64_t min_pos, uint32_t& y, uint32_t& e) noexcept {
-        y = 0; e = 0;
-        int64_t last = -1000000;
-        for (size_t u = 0; u < ns; ++u) {
-            if (!is_host.empty() && is_host[u]) continue;
-            if (!dense && syncs[u].hash > thresh_base) continue;
-            int64_t p = static_cast<int64_t>(syncs[u].pos);
-            if (p < min_pos) continue;
-            if (p - last >= K_MER) { ++e; if (is_hit(syncs[u].pos)) ++y; last = p; }
-        }
-    };
-    auto scan_rev = [&](int64_t max_pos, uint32_t& y, uint32_t& e) noexcept {
-        y = 0; e = 0;
-        int64_t last = 1000000000000LL;
-        for (size_t u = ns; u > 0; --u) {
-            size_t idx = u - 1;
-            if (!is_host.empty() && is_host[idx]) continue;
-            if (!dense && syncs[idx].hash > thresh_base) continue;
-            int64_t p = static_cast<int64_t>(syncs[idx].pos);
-            if (p > max_pos) continue;
-            if (last - p >= K_MER) { ++e; if (is_hit(syncs[idx].pos)) ++y; last = p; }
-        }
-    };
-    uint32_t yf, ef, yr, er;
-    scan_fwd(0, yf, ef);
-    scan_rev(1000000000000LL, yr, er);
-    all_y2 = yf + yr; all_e2 = ef + er;
-    if (m >= 1) {
-        scan_fwd(static_cast<int64_t>(chain_q[0]) + K_MER, yf, ef);
-        scan_rev(static_cast<int64_t>(chain_q[m - 1]) - K_MER, yr, er);
-        ooa1_y2 = yf + yr; ooa1_e2 = ef + er;
-    } else {
-        ooa1_y2 = 0; ooa1_e2 = 0;
+    if (ns == 0) return out;
+    if (hit_mark.size() < ns) {
+        hit_mark.assign(ns, 0U);
+        hit_gen = 0;
     }
-    if (m >= 2) {
-        scan_fwd(static_cast<int64_t>(chain_q[1]) + K_MER, yf, ef);
-        scan_rev(static_cast<int64_t>(chain_q[m - 2]) - K_MER, yr, er);
-        ooa2_y2 = yf + yr; ooa2_e2 = ef + er;
-    } else {
-        ooa2_y2 = 0; ooa2_e2 = 0;
+    if (++hit_gen == 0) {
+        std::fill(hit_mark.begin(), hit_mark.end(), 0U);
+        hit_gen = 1;
     }
+    const uint32_t gen = hit_gen;
+    // Find 2 smallest and 2 largest distinct syncmer positions on the chain in O(tb_len).
+    uint32_t min1 = UINT32_MAX, min2 = UINT32_MAX;
+    uint32_t max1 = 0, max2 = 0;
+    uint32_t m_dist = 0;
+    for (uint32_t t = 0; t < tb_len; ++t) {
+        uint32_t si = tb_idx[t];
+        if (si >= ns) continue;
+        if (hit_mark[si] == gen) continue;
+        hit_mark[si] = gen;
+        uint32_t p = syncs[si].pos;
+        if (m_dist == 0) {
+            min1 = max1 = p;
+        } else {
+            if (p < min1) { min2 = min1; min1 = p; }
+            else if (p < min2) { min2 = p; }
+            if (p > max1) { max2 = max1; max1 = p; }
+            else if (p > max2) { max2 = p; }
+        }
+        ++m_dist;
+    }
+    const uint64_t thresh_base = threshold_from_frac(FRAC_BASE);
+    const bool check_host = !is_host.empty();
+    const int64_t fmin1 = (m_dist >= 1) ? (static_cast<int64_t>(min1) + K_MER) : INT64_MAX;
+    const int64_t fmin2 = (m_dist >= 2) ? (static_cast<int64_t>(min2) + K_MER) : INT64_MAX;
+    const int64_t rmax1 = (m_dist >= 1) ? (static_cast<int64_t>(max1) - K_MER) : INT64_MIN;
+    const int64_t rmax2 = (m_dist >= 2) ? (static_cast<int64_t>(max2) - K_MER) : INT64_MIN;
+
+    int64_t lf_a = -1000000, lf_1 = -1000000, lf_2 = -1000000;
+    uint32_t ya_f = 0, ea_f = 0, y1_f = 0, e1_f = 0, y2_f = 0, e2_f = 0;
+    for (size_t u = 0; u < ns; ++u) {
+        if (check_host && is_host[u]) continue;
+        if (!dense && syncs[u].hash > thresh_base) continue;
+        int64_t p = static_cast<int64_t>(syncs[u].pos);
+        uint32_t hit = (hit_mark[u] == gen) ? 1U : 0U;
+        if (p - lf_a >= K_MER) { ++ea_f; ya_f += hit; lf_a = p; }
+        if (p >= fmin1 && p - lf_1 >= K_MER) { ++e1_f; y1_f += hit; lf_1 = p; }
+        if (p >= fmin2 && p - lf_2 >= K_MER) { ++e2_f; y2_f += hit; lf_2 = p; }
+    }
+    int64_t lr_a = 1000000000000LL, lr_1 = 1000000000000LL, lr_2 = 1000000000000LL;
+    uint32_t ya_r = 0, ea_r = 0, y1_r = 0, e1_r = 0, y2_r = 0, e2_r = 0;
+    for (size_t u = ns; u > 0; --u) {
+        size_t idx = u - 1;
+        if (check_host && is_host[idx]) continue;
+        if (!dense && syncs[idx].hash > thresh_base) continue;
+        int64_t p = static_cast<int64_t>(syncs[idx].pos);
+        uint32_t hit = (hit_mark[idx] == gen) ? 1U : 0U;
+        if (lr_a - p >= K_MER) { ++ea_r; ya_r += hit; lr_a = p; }
+        if (p <= rmax1 && lr_1 - p >= K_MER) { ++e1_r; y1_r += hit; lr_1 = p; }
+        if (p <= rmax2 && lr_2 - p >= K_MER) { ++e2_r; y2_r += hit; lr_2 = p; }
+    }
+    out.all_y2 = ya_f + ya_r; out.all_e2 = ea_f + ea_r;
+    out.ooa1_y2 = y1_f + y1_r; out.ooa1_e2 = e1_f + e1_r;
+    out.ooa2_y2 = y2_f + y2_r; out.ooa2_e2 = e2_f + e2_r;
+    return out;
 }
 
 inline void chain_read_anchors(ChainScratch& sc,
@@ -183,6 +207,8 @@ inline void chain_read_anchors(ChainScratch& sc,
                                const uint8_t* is_dense_entity = nullptr) {
     sc.chains.clear();
     sc.sketch_pool.clear();
+    (void)is_host;
+    sc.tb_sync_idx.clear();
     if (sc.anchors.empty()) return;
 
     std::sort(sc.anchors.begin(), sc.anchors.end(), [](const Anchor& a, const Anchor& b) {
@@ -310,12 +336,13 @@ inline void chain_read_anchors(ChainScratch& sc,
 
         if (ani_thresh != nullptr && !is_decoy && eid < n_targets && rc.n_seeds >= 1) {
             uint64_t ath = ani_thresh[eid];
-            sc.chain_q.clear();
+            rc.has_tb = (is_dense_entity != nullptr) ? 1 : 0;
+            rc.tb_begin = static_cast<uint32_t>(sc.tb_sync_idx.size());
             int32_t cur = static_cast<int32_t>(best_idx);
             while (cur >= 0) {
                 uint16_t si = sc.anchors[i + static_cast<size_t>(cur)].sync_idx;
                 if (si != UINT16_MAX && si < syncs.size()) {
-                    sc.chain_q.push_back(syncs[si].pos);
+                    if (rc.has_tb) sc.tb_sync_idx.push_back(si);
                     uint64_t h = syncs[si].hash;
                     if (h <= ath) {
                         uint32_t suf = static_cast<uint32_t>((h >> key_shift) & 0xFFFFFFFFULL);
@@ -324,19 +351,116 @@ inline void chain_read_anchors(ChainScratch& sc,
                 }
                 cur = sc.dp_parent[static_cast<size_t>(cur)];
             }
+            rc.tb_len = static_cast<uint32_t>(sc.tb_sync_idx.size()) - rc.tb_begin;
             size_t cnt = sc.sketch_pool.size() - static_cast<size_t>(rc.anchor_end_idx);
             rc.pad2 = static_cast<uint16_t>(std::min<size_t>(cnt, 65535));
-            if (is_dense_entity != nullptr) {
-                std::sort(sc.chain_q.begin(), sc.chain_q.end());
-                sc.chain_q.erase(std::unique(sc.chain_q.begin(), sc.chain_q.end()), sc.chain_q.end());
-                static const std::vector<uint8_t> empty_h;
-                count_ooa_strong_markov(syncs, is_host ? *is_host : empty_h, is_dense_entity[eid] != 0, sc.chain_q,
-                                        rc.ooa1_y2, rc.ooa1_e2, rc.ooa2_y2, rc.ooa2_e2, rc.all_y2, rc.all_e2);
-            }
         }
 
         sc.chains.push_back(rc);
         i = j;
+    }
+}
+
+struct RadixQueryItem {
+    uint64_t h;
+    uint32_t lo;
+    uint32_t hi;
+    uint32_t suf;
+    uint32_t pos;
+    uint16_t sync_idx;
+    uint8_t is_rev;
+    uint8_t mate_slot; // (tile_k << 1) | mate
+};
+
+// 4-stage software-prefetched batch radix lookup for a list of query syncmers into per-mate anchor vectors.
+// Produces anchors in exact input order for each mate_slot (100% deterministic, byte-identical to sequential lookup).
+inline void execute_batched_radix_gather(std::vector<RadixQueryItem>& items,
+                                         const uint32_t* max_q_per_slot,
+                                         std::vector<Anchor>* const* out_per_slot,
+                                         const RadixTableView& tbl,
+                                         std::vector<uint32_t>& hit_idx,
+                                         std::vector<uint64_t>& hit_val) {
+    const size_t n = items.size();
+    if (!tbl.valid || n == 0) return;
+    constexpr size_t PF = 16;
+    const int kshift = tbl.key_shift;
+
+    // Stage 1: prefix[pre..pre+1] lookup with lookahead prefetch.
+    for (size_t i = 0; i < std::min(n, PF); ++i) {
+        tbl.prefetch_prefix(items[i].h);
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (i + PF < n) tbl.prefetch_prefix(items[i + PF].h);
+        uint64_t key = items[i].h >> kshift;
+        uint32_t pre = static_cast<uint32_t>(key >> 32);
+        uint32_t suf = static_cast<uint32_t>(key & 0xFFFFFFFFULL);
+        uint32_t lo = tbl.prefix[pre];
+        uint32_t hi = tbl.prefix[pre + 1];
+        items[i].lo = lo;
+        items[i].hi = hi;
+        items[i].suf = suf;
+    }
+
+    // Stage 2: key_suf search (prefetching first cache line / midpoint ahead) -> compact hits.
+    hit_idx.clear();
+    for (size_t i = 0; i < std::min(n, PF); ++i) {
+        uint32_t lo = items[i].lo, hi = items[i].hi;
+        if (lo < hi) prefetch_r(tbl.key_suf + ((hi - lo <= 16U) ? lo : (lo + ((hi - lo) >> 1))));
+    }
+    for (size_t i = 0; i < n; ++i) {
+        if (i + PF < n) {
+            uint32_t nlo = items[i + PF].lo, nhi = items[i + PF].hi;
+            if (nlo < nhi) prefetch_r(tbl.key_suf + ((nhi - nlo <= 16U) ? nlo : (nlo + ((nhi - nlo) >> 1))));
+        }
+        uint32_t lo = items[i].lo, hi = items[i].hi;
+        if (lo == hi) continue;
+        uint32_t pos = tbl.find_in_bucket(lo, hi, items[i].suf);
+        if (pos != UINT32_MAX) {
+            items[i].lo = pos;
+            hit_idx.push_back(static_cast<uint32_t>(i));
+        }
+    }
+
+    const size_t nh = hit_idx.size();
+    if (nh == 0) return;
+
+    // Stage 3: val[pos] fetch with prefetch ahead, and prefetch overflow for multi-posting hits.
+    hit_val.resize(nh);
+    for (size_t k = 0; k < std::min(nh, PF); ++k) {
+        prefetch_r(tbl.val + items[hit_idx[k]].lo);
+    }
+    for (size_t k = 0; k < nh; ++k) {
+        if (k + PF < nh) prefetch_r(tbl.val + items[hit_idx[k + PF]].lo);
+        uint64_t v = tbl.val[items[hit_idx[k]].lo];
+        hit_val[k] = v;
+        if ((v & MULTI_BIT) != 0ULL) {
+            prefetch_r(tbl.overflow + (v & ((1ULL << 40) - 1ULL)));
+        }
+    }
+
+    // Stage 4: emit packed anchors into each mate's output vector in exact sync_idx order.
+    for (size_t k = 0; k < nh; ++k) {
+        const RadixQueryItem& it = items[hit_idx[k]];
+        const uint64_t v = hit_val[k];
+        std::vector<Anchor>& out = *out_per_slot[it.mate_slot];
+        const uint32_t max_q = max_q_per_slot[it.mate_slot];
+        const uint16_t sidx = it.sync_idx;
+        const uint64_t* ptr = &v;
+        uint32_t cnt = 1;
+        if ((v & MULTI_BIT) != 0ULL) {
+            ptr = tbl.overflow + (v & ((1ULL << 40) - 1ULL));
+            cnt = static_cast<uint32_t>((v >> 40) & ((1ULL << 23) - 1ULL));
+        }
+        for (uint32_t c = 0; c < cnt; ++c) {
+            uint64_t p = ptr[c];
+            uint32_t eid = post_entity(p);
+            uint32_t is_dec = post_is_decoy(p) ? 1U : 0U;
+            uint8_t orient = static_cast<uint8_t>(it.is_rev ^ (post_is_rev(p) ? 1U : 0U));
+            uint32_t rpos = post_pos_q(p) << POS_SHIFT;
+            uint32_t dq = (orient == 0) ? it.pos : (max_q - it.pos);
+            uint16_t b = static_cast<uint16_t>(post_bin(p));
+            out.push_back(Anchor{(is_dec << 21) | (eid << 1) | orient, rpos, dq, b, sidx});
+        }
     }
 }
 
@@ -349,14 +473,20 @@ inline void gather_read_anchors(const std::vector<Syncmer>& syncs,
                                 bool collect_sync_idx,
                                 const uint64_t* ani_thresh = nullptr,
                                 uint32_t n_targets = 0) {
+    (void)ani_thresh; (void)n_targets;
     out_anchors.clear();
     if (!tbl.valid || syncs.empty() || read_len < static_cast<size_t>(K_MER)) return;
     const uint32_t max_q = static_cast<uint32_t>(read_len - static_cast<size_t>(K_MER));
+    const size_t ns = syncs.size();
+    constexpr size_t PF = 12;
     uint64_t inline_buf = 0;
     const uint64_t* ptr = nullptr;
     uint32_t cnt = 0;
-
-    for (size_t si = 0; si < syncs.size(); ++si) {
+    for (size_t si = 0; si < std::min(ns, PF); ++si) {
+        if (is_host.empty() || !is_host[si]) tbl.prefetch_prefix(syncs[si].hash);
+    }
+    for (size_t si = 0; si < ns; ++si) {
+        if (si + PF < ns && (is_host.empty() || !is_host[si + PF])) tbl.prefetch_prefix(syncs[si + PF].hash);
         if (!is_host.empty() && is_host[si]) continue;
         const Syncmer& sm = syncs[si];
         if (!tbl.lookup(sm.hash, ptr, cnt, inline_buf)) continue;
@@ -369,15 +499,7 @@ inline void gather_read_anchors(const std::vector<Syncmer>& syncs,
             uint32_t rpos = post_pos_q(p) << POS_SHIFT;
             uint32_t dq = (orient == 0) ? sm.pos : (max_q - sm.pos);
             uint16_t b = static_cast<uint16_t>(post_bin(p));
-            (void)ani_thresh; (void)n_targets;
-            uint16_t keep_si = sidx;
-            Anchor a{};
-            a.key = (is_dec << 21) | (eid << 1) | orient;
-            a.ref_pos = rpos;
-            a.dir_q = dq;
-            a.bin_id = b;
-            a.sync_idx = keep_si;
-            out_anchors.push_back(a);
+            out_anchors.push_back(Anchor{(is_dec << 21) | (eid << 1) | orient, rpos, dq, b, sidx});
         }
     }
 }
@@ -414,8 +536,14 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                                     std::vector<FragHit>& out_targets,
                                     std::vector<FragHit>& out_decoys,
                                     std::vector<uint32_t>& out_sketches,
-                                    uint32_t r1_e2_all = 0, uint32_t r1_e2_base = 0,
-                                    uint32_t r2_e2_all = 0, uint32_t r2_e2_base = 0) {
+                                    const std::vector<Syncmer>* s1 = nullptr,
+                                    const std::vector<uint8_t>* h1 = nullptr,
+                                    const std::vector<uint32_t>* tb1 = nullptr,
+                                    const std::vector<Syncmer>* s2 = nullptr,
+                                    const std::vector<uint8_t>* h2 = nullptr,
+                                    const std::vector<uint32_t>* tb2 = nullptr,
+                                    std::vector<uint32_t>* hit_mark = nullptr,
+                                    uint32_t* hit_gen = nullptr) {
     out_targets.clear();
     out_decoys.clear();
     out_sketches.clear();
@@ -436,31 +564,28 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
         bool is_decoy = (ek >> 20) != 0;
         uint32_t eid = ek & 0xFFFFFU;
 
-        // Best single-mate chains from R1 and R2.
-        const ReadChain* best1 = nullptr;
+        int32_t best1_i = -1;
         for (size_t k = i1; k < e1; ++k) {
-            if (!best1 || chain_better(c1[k], *best1)) best1 = &c1[k];
+            if (best1_i < 0 || chain_better(c1[k], c1[best1_i])) best1_i = static_cast<int32_t>(k);
         }
-        const ReadChain* best2 = nullptr;
+        int32_t best2_i = -1;
         for (size_t k = i2; k < e2; ++k) {
-            if (!best2 || chain_better(c2[k], *best2)) best2 = &c2[k];
+            if (best2_i < 0 || chain_better(c2[k], c2[best2_i])) best2_i = static_cast<int32_t>(k);
         }
 
-        // Best concordant FR pair across all (orient1, orient2) combinations (at most 2x2).
-        const ReadChain* conc1 = nullptr;
-        const ReadChain* conc2 = nullptr;
+        int32_t conc1_i = -1, conc2_i = -1;
         int32_t conc_score = -1;
-        if (is_pe && best1 && best2) {
+        if (is_pe && best1_i >= 0 && best2_i >= 0) {
             for (size_t a = i1; a < e1; ++a) {
                 for (size_t b = i2; b < e2; ++b) {
                     if (is_concordant_fr(c1[a], c2[b])) {
                         int32_t sc = c1[a].score + c2[b].score + K_MER;
                         uint32_t rs = std::min(c1[a].ref_start, c2[b].ref_start);
-                        uint32_t prev_rs = conc1 ? std::min(conc1->ref_start, conc2->ref_start) : UINT32_MAX;
+                        uint32_t prev_rs = (conc1_i >= 0) ? std::min(c1[conc1_i].ref_start, c2[conc2_i].ref_start) : UINT32_MAX;
                         if (sc > conc_score || (sc == conc_score && rs < prev_rs)) {
                             conc_score = sc;
-                            conc1 = &c1[a];
-                            conc2 = &c2[b];
+                            conc1_i = static_cast<int32_t>(a);
+                            conc2_i = static_cast<int32_t>(b);
                         }
                     }
                 }
@@ -471,6 +596,8 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
         fh.entity_id = eid;
         fh.is_decoy = is_decoy;
         fh.sketch_begin = static_cast<uint32_t>(out_sketches.size());
+        fh.c1_idx = -1;
+        fh.c2_idx = -1;
 
         auto append_sk = [&](const ReadChain& rc, const std::vector<uint32_t>& sk) {
             if (rc.pad2 > 0 && !sk.empty()) {
@@ -480,79 +607,53 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
             }
         };
 
-        if (conc1 && conc2) {
-            uint32_t tot_seeds = conc1->n_seeds + conc2->n_seeds;
+        if (conc1_i >= 0 && conc2_i >= 0) {
+            const ReadChain& conc1 = c1[conc1_i];
+            const ReadChain& conc2 = c2[conc2_i];
+            uint32_t tot_seeds = conc1.n_seeds + conc2.n_seeds;
             if (tot_seeds >= static_cast<uint32_t>(MIN_CHAIN_SEEDS)) {
                 fh.concordant = true;
                 fh.score = conc_score;
                 fh.n_seeds = tot_seeds;
-                uint32_t rstart = std::min(conc1->ref_start, conc2->ref_start);
-                uint32_t rend = std::max(conc1->ref_end, conc2->ref_end);
+                uint32_t rstart = std::min(conc1.ref_start, conc2.ref_start);
+                uint32_t rend = std::max(conc1.ref_end, conc2.ref_end);
                 fh.ref_start_q = rstart >> POS_SHIFT;
                 fh.ref_span_q = (rend > rstart ? (rend - rstart) : 0U) >> 4;
-                fh.start_bin = std::min(conc1->start_bin, conc2->start_bin);
-                fh.end_bin = std::max(conc1->end_bin, conc2->end_bin);
+                fh.start_bin = std::min(conc1.start_bin, conc2.start_bin);
+                fh.end_bin = std::max(conc1.end_bin, conc2.end_bin);
                 fh.mid_bin = static_cast<uint16_t>((static_cast<uint32_t>(fh.start_bin) + fh.end_bin) >> 1);
+                fh.c1_idx = conc1_i;
+                fh.c2_idx = conc2_i;
                 if (!is_decoy) {
-                    append_sk(*conc1, sk1);
-                    append_sk(*conc2, sk2);
-                    if (is_dense_entity != nullptr) {
-                        bool mates_ov = (conc1->ref_start < conc2->ref_end + static_cast<uint32_t>(K_MER))
-                                     && (conc2->ref_start < conc1->ref_end + static_cast<uint32_t>(K_MER));
-                        if (conc1->n_seeds == 1 && conc2->n_seeds == 1) {
-                            fh.ani_y4 = 2U * (conc1->ooa1_y2 + conc2->ooa1_y2);
-                            fh.ani_e4 = 2U * (conc1->ooa1_e2 + conc2->ooa1_e2);
-                        } else if (conc1->n_seeds >= 2 && conc2->n_seeds >= 2) {
-                            if (mates_ov) {
-                                fh.ani_y4 = 2U * (conc1->ooa2_y2 + conc2->ooa2_y2);
-                                fh.ani_e4 = 2U * (conc1->ooa2_e2 + conc2->ooa2_e2);
-                            } else {
-                                fh.ani_y4 = (conc1->ooa2_y2 + conc2->all_y2) + (conc2->ooa2_y2 + conc1->all_y2);
-                                fh.ani_e4 = (conc1->ooa2_e2 + conc2->all_e2) + (conc2->ooa2_e2 + conc1->all_e2);
-                            }
-                        } else if (conc1->n_seeds >= 2) {
-                            fh.ani_y4 = 2U * (conc1->ooa2_y2 + (mates_ov ? 0U : conc2->all_y2));
-                            fh.ani_e4 = 2U * (conc1->ooa2_e2 + (mates_ov ? 0U : conc2->all_e2));
-                        } else {
-                            fh.ani_y4 = 2U * (conc2->ooa2_y2 + (mates_ov ? 0U : conc1->all_y2));
-                            fh.ani_e4 = 2U * (conc2->ooa2_e2 + (mates_ov ? 0U : conc1->all_e2));
-                        }
-                    }
+                    append_sk(conc1, sk1);
+                    append_sk(conc2, sk2);
                 }
             }
         } else {
-            const ReadChain* pick = nullptr;
+            int32_t pick_i = -1;
             bool pick_is_r1 = true;
-            if (best1 && best2) {
-                if (chain_better(*best2, *best1)) { pick = best2; pick_is_r1 = false; }
-                else { pick = best1; pick_is_r1 = true; }
-            } else if (best1) { pick = best1; pick_is_r1 = true; }
-            else if (best2) { pick = best2; pick_is_r1 = false; }
+            if (best1_i >= 0 && best2_i >= 0) {
+                if (chain_better(c2[best2_i], c1[best1_i])) { pick_i = best2_i; pick_is_r1 = false; }
+                else { pick_i = best1_i; pick_is_r1 = true; }
+            } else if (best1_i >= 0) { pick_i = best1_i; pick_is_r1 = true; }
+            else if (best2_i >= 0) { pick_i = best2_i; pick_is_r1 = false; }
 
-            if (pick && pick->n_seeds >= static_cast<uint32_t>(MIN_CHAIN_SEEDS)) {
-                fh.concordant = false;
-                fh.score = pick->score;
-                fh.n_seeds = pick->n_seeds;
-                fh.ref_start_q = pick->ref_start >> POS_SHIFT;
-                fh.ref_span_q = (pick->ref_end > pick->ref_start ? (pick->ref_end - pick->ref_start) : 0U) >> 4;
-                fh.start_bin = pick->start_bin;
-                fh.end_bin = pick->end_bin;
-                fh.mid_bin = static_cast<uint16_t>((static_cast<uint32_t>(fh.start_bin) + fh.end_bin) >> 1);
-                if (!is_decoy) {
-                    append_sk(*pick, pick_is_r1 ? sk1 : sk2);
-                    if (is_dense_entity != nullptr) {
-                        bool dense = (is_dense_entity[eid] != 0);
-                        if (!is_pe) {
-                            fh.ani_y4 = 2U * pick->ooa2_y2;
-                            fh.ani_e4 = 2U * pick->ooa2_e2;
-                        } else {
-                            const ReadChain* other = pick_is_r1 ? best2 : best1;
-                            uint32_t oe2 = pick_is_r1 ? (dense ? r2_e2_all : r2_e2_base) : (dense ? r1_e2_all : r1_e2_base);
-                            uint32_t oy2 = (other != nullptr) ? other->all_y2 : 0U;
-                            if (other != nullptr && other->all_e2 > 0) oe2 = other->all_e2;
-                            fh.ani_y4 = 2U * (pick->ooa2_y2 + oy2);
-                            fh.ani_e4 = 2U * (pick->ooa2_e2 + oe2);
-                        }
+            if (pick_i >= 0) {
+                const ReadChain& pick = pick_is_r1 ? c1[pick_i] : c2[pick_i];
+                if (pick.n_seeds >= static_cast<uint32_t>(MIN_CHAIN_SEEDS)) {
+                    fh.concordant = false;
+                    fh.score = pick.score;
+                    fh.n_seeds = pick.n_seeds;
+                    fh.ref_start_q = pick.ref_start >> POS_SHIFT;
+                    fh.ref_span_q = (pick.ref_end > pick.ref_start ? (pick.ref_end - pick.ref_start) : 0U) >> 4;
+                    fh.start_bin = pick.start_bin;
+                    fh.end_bin = pick.end_bin;
+                    fh.mid_bin = static_cast<uint16_t>((static_cast<uint32_t>(fh.start_bin) + fh.end_bin) >> 1);
+                    fh.c1_idx = best1_i;
+                    fh.c2_idx = best2_i;
+                    fh.pick_is_r1 = pick_is_r1 ? 1 : 0;
+                    if (!is_decoy) {
+                        append_sk(pick, pick_is_r1 ? sk1 : sk2);
                     }
                 }
             }
@@ -582,7 +683,6 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
             if (ph > best_p) best_p = ph;
             if (h.n_eligible < min_elig) min_elig = h.n_eligible;
         }
-        // Only compute p_best across concordant hits if any concordant hit exists and has strong match.
         double best_p_conc = 0.0;
         if (any_conc) {
             for (const auto& h : hits) {
@@ -616,8 +716,6 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
             if (a.q_dll != b.q_dll) return a.q_dll < b.q_dll;
             return a.entity_id < b.entity_id;
         });
-        // Keep ALL near-tied best hits (q_dll <= 4) so multi-strain species with > 32
-        // near-identical genomes never silently lose a strain by alphabetical entity_id order.
         if (hits.size() > MAX_FRAG_CANDS) {
             size_t keep = MAX_FRAG_CANDS;
             while (keep < hits.size() && hits[keep].q_dll <= 4) ++keep;
@@ -627,6 +725,83 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
 
     score_and_prune(out_targets);
     score_and_prune(out_decoys);
+
+    // Lazily evaluate strong-Markov OOA disjoint syncmer counts strictly for tied-best target hits (q_dll <= 2).
+    if (is_dense_entity != nullptr && s1 != nullptr && tb1 != nullptr && hit_mark != nullptr && hit_gen != nullptr && !out_targets.empty()) {
+        static const std::vector<uint8_t> empty_h;
+        static const std::vector<Syncmer> empty_s;
+        const auto& hv1 = h1 ? *h1 : empty_h;
+        const auto& hv2 = h2 ? *h2 : empty_h;
+        const auto& sv2 = s2 ? *s2 : empty_s;
+        int32_t uncond_e2[4] = {-1, -1, -1, -1}; // (mate << 1) | dense
+        auto get_uncond = [&](int mate, bool dense) -> uint32_t {
+            int key = (mate << 1) | (dense ? 1 : 0);
+            if (uncond_e2[key] < 0) {
+                uncond_e2[key] = static_cast<int32_t>(
+                    (mate == 0) ? count_uncond_disjoint2(*s1, hv1, dense)
+                                : count_uncond_disjoint2(sv2, hv2, dense));
+            }
+            return static_cast<uint32_t>(uncond_e2[key]);
+        };
+        auto eval_ooa = [&](const ReadChain& rc, int mate, bool dense) -> ChainOoa {
+            if (!rc.has_tb) return ChainOoa{};
+            const auto& sv = (mate == 0) ? *s1 : sv2;
+            const auto& hv = (mate == 0) ? hv1 : hv2;
+            const auto* tb = (mate == 0) ? tb1 : tb2;
+            if (!tb) return ChainOoa{};
+            const uint32_t* ptr = (rc.tb_len > 0) ? (tb->data() + rc.tb_begin) : nullptr;
+            return count_ooa_lazy(sv, hv, dense, ptr, rc.tb_len, *hit_mark, *hit_gen);
+        };
+        for (auto& fh : out_targets) {
+            if (fh.q_dll > 2) break;
+            if (fh.is_decoy) continue;
+            bool dense = (is_dense_entity[fh.entity_id] != 0);
+            if (fh.concordant) {
+                const ReadChain& conc1 = c1[fh.c1_idx];
+                const ReadChain& conc2 = c2[fh.c2_idx];
+                ChainOoa o1 = eval_ooa(conc1, 0, dense);
+                ChainOoa o2 = eval_ooa(conc2, 1, dense);
+                bool mates_ov = (conc1.ref_start < conc2.ref_end + static_cast<uint32_t>(K_MER))
+                             && (conc2.ref_start < conc1.ref_end + static_cast<uint32_t>(K_MER));
+                if (conc1.n_seeds == 1 && conc2.n_seeds == 1) {
+                    fh.ani_y4 = 2U * (o1.ooa1_y2 + o2.ooa1_y2);
+                    fh.ani_e4 = 2U * (o1.ooa1_e2 + o2.ooa1_e2);
+                } else if (conc1.n_seeds >= 2 && conc2.n_seeds >= 2) {
+                    if (mates_ov) {
+                        fh.ani_y4 = 2U * (o1.ooa2_y2 + o2.ooa2_y2);
+                        fh.ani_e4 = 2U * (o1.ooa2_e2 + o2.ooa2_e2);
+                    } else {
+                        fh.ani_y4 = (o1.ooa2_y2 + o2.all_y2) + (o2.ooa2_y2 + o1.all_y2);
+                        fh.ani_e4 = (o1.ooa2_e2 + o2.all_e2) + (o2.ooa2_e2 + o1.all_e2);
+                    }
+                } else if (conc1.n_seeds >= 2) {
+                    fh.ani_y4 = 2U * (o1.ooa2_y2 + (mates_ov ? 0U : o2.all_y2));
+                    fh.ani_e4 = 2U * (o1.ooa2_e2 + (mates_ov ? 0U : o2.all_e2));
+                } else {
+                    fh.ani_y4 = 2U * (o2.ooa2_y2 + (mates_ov ? 0U : o1.all_y2));
+                    fh.ani_e4 = 2U * (o2.ooa2_e2 + (mates_ov ? 0U : o1.all_e2));
+                }
+            } else {
+                bool pick_is_r1 = (fh.pick_is_r1 != 0);
+                const ReadChain& pick = pick_is_r1 ? c1[fh.c1_idx] : c2[fh.c2_idx];
+                ChainOoa op = eval_ooa(pick, pick_is_r1 ? 0 : 1, dense);
+                if (!is_pe) {
+                    fh.ani_y4 = 2U * op.ooa2_y2;
+                    fh.ani_e4 = 2U * op.ooa2_e2;
+                } else {
+                    int32_t other_i = pick_is_r1 ? fh.c2_idx : fh.c1_idx;
+                    ChainOoa oo{};
+                    if (other_i >= 0) {
+                        oo = eval_ooa(pick_is_r1 ? c2[other_i] : c1[other_i], pick_is_r1 ? 1 : 0, dense);
+                    }
+                    uint32_t oe2 = (other_i >= 0 && oo.all_e2 > 0) ? oo.all_e2 : get_uncond(pick_is_r1 ? 1 : 0, dense);
+                    uint32_t oy2 = (other_i >= 0) ? oo.all_y2 : 0U;
+                    fh.ani_y4 = 2U * (op.ooa2_y2 + oy2);
+                    fh.ani_e4 = 2U * (op.ooa2_e2 + oe2);
+                }
+            }
+        }
+    }
 }
 
 } // namespace litd

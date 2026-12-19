@@ -17,7 +17,41 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
+#ifdef LITTORAL_USE_ZLIB_NG
+#include <zlib-ng.h>
+#else
 #include <zlib.h>
+#endif
+
+namespace lit {
+#ifdef LITTORAL_USE_ZLIB_NG
+using LitZStream = zng_stream;
+using LitUInt = uint32_t;
+using LitByte = uint8_t;
+inline int lit_inflate_init2(LitZStream* s, int wb) noexcept { return zng_inflateInit2(s, wb); }
+inline int lit_inflate(LitZStream* s, int fl) noexcept { return zng_inflate(s, fl); }
+inline int lit_inflate_reset(LitZStream* s) noexcept { return zng_inflateReset(s); }
+inline int lit_inflate_end(LitZStream* s) noexcept { return zng_inflateEnd(s); }
+inline int lit_deflate_init2(LitZStream* s, int lvl, int wb) noexcept {
+    return zng_deflateInit2(s, lvl, Z_DEFLATED, wb, 8, Z_DEFAULT_STRATEGY);
+}
+inline int lit_deflate(LitZStream* s, int fl) noexcept { return zng_deflate(s, fl); }
+inline int lit_deflate_end(LitZStream* s) noexcept { return zng_deflateEnd(s); }
+#else
+using LitZStream = z_stream;
+using LitUInt = uInt;
+using LitByte = Bytef;
+inline int lit_inflate_init2(LitZStream* s, int wb) noexcept { return inflateInit2(s, wb); }
+inline int lit_inflate(LitZStream* s, int fl) noexcept { return inflate(s, fl); }
+inline int lit_inflate_reset(LitZStream* s) noexcept { return inflateReset(s); }
+inline int lit_inflate_end(LitZStream* s) noexcept { return inflateEnd(s); }
+inline int lit_deflate_init2(LitZStream* s, int lvl, int wb) noexcept {
+    return deflateInit2(s, lvl, Z_DEFLATED, wb, 8, Z_DEFAULT_STRATEGY);
+}
+inline int lit_deflate(LitZStream* s, int fl) noexcept { return deflate(s, fl); }
+inline int lit_deflate_end(LitZStream* s) noexcept { return deflateEnd(s); }
+#endif
+} // namespace lit
 
 namespace lit {
 
@@ -148,7 +182,7 @@ public:
         if (n == 2 && magic[0] == 0x1f && magic[1] == 0x8b) {
             is_gz_ = true;
             std::memset(&zs_, 0, sizeof(zs_));
-            if (inflateInit2(&zs_, 16 + MAX_WBITS) != Z_OK) {
+            if (lit_inflate_init2(&zs_, 16 + MAX_WBITS) != Z_OK) {
                 err = "inflateInit2 failed";
                 close();
                 return false;
@@ -159,8 +193,8 @@ public:
             close();
             return false;
         }
-        in_buf_.resize(1 << 18);
-        out_buf_.resize(1 << 19);
+        in_buf_.resize(1 << 20);
+        out_buf_.resize(1 << 21);
         pos_ = 0;
         len_ = 0;
         eof_ = false;
@@ -169,7 +203,7 @@ public:
     }
 
     void close() {
-        if (zs_init_) { inflateEnd(&zs_); zs_init_ = false; }
+        if (zs_init_) { lit_inflate_end(&zs_); zs_init_ = false; }
         if (fp_) { std::fclose(fp_); fp_ = nullptr; }
     }
 
@@ -231,16 +265,16 @@ private:
                     return false;
                 }
                 zs_.next_in = in_buf_.data();
-                zs_.avail_in = static_cast<uInt>(n);
+                zs_.avail_in = static_cast<LitUInt>(n);
                 member_done_ = false;
             }
-            zs_.next_out = reinterpret_cast<Bytef*>(out_buf_.data());
-            zs_.avail_out = static_cast<uInt>(out_buf_.size());
-            int ret = inflate(&zs_, Z_NO_FLUSH);
+            zs_.next_out = reinterpret_cast<LitByte*>(out_buf_.data());
+            zs_.avail_out = static_cast<LitUInt>(out_buf_.size());
+            int ret = lit_inflate(&zs_, Z_NO_FLUSH);
             len_ = out_buf_.size() - zs_.avail_out;
             if (ret == Z_STREAM_END) {
                 member_done_ = true;
-                if (inflateReset(&zs_) != Z_OK) { err = "inflateReset failed"; return false; }
+                if (lit_inflate_reset(&zs_) != Z_OK) { err = "inflateReset failed"; return false; }
                 if (zs_.avail_in == 0) {
                     int ch = std::fgetc(fp_);
                     if (ch == EOF) {
@@ -268,11 +302,95 @@ private:
     bool member_done_ = false;
     bool eof_ = false;
     bool has_err_ = false;
-    z_stream zs_{};
+    LitZStream zs_{};
     std::vector<unsigned char> in_buf_;
     std::vector<char> out_buf_;
     size_t pos_ = 0;
     size_t len_ = 0;
+};
+
+
+// Strict buffered gzip writer backed by deflate/zng_deflate (works identically with zlib and zlib-ng).
+class StrictGzWriter {
+public:
+    StrictGzWriter() = default;
+    ~StrictGzWriter() { abort_close(); }
+    StrictGzWriter(const StrictGzWriter&) = delete;
+    StrictGzWriter& operator=(const StrictGzWriter&) = delete;
+
+    bool open(const std::string& path, int level = 1) {
+        abort_close();
+        fp_ = std::fopen(path.c_str(), "wb");
+        if (!fp_) return false;
+        std::memset(&ds_, 0, sizeof(ds_));
+        if (lit_deflate_init2(&ds_, level, 16 + MAX_WBITS) != Z_OK) {
+            std::fclose(fp_);
+            fp_ = nullptr;
+            return false;
+        }
+        init_ = true;
+        out_buf_.resize(1 << 18);
+        return true;
+    }
+
+    bool write(const char* data, size_t len) {
+        if (!init_ || !fp_) return false;
+        ds_.next_in = reinterpret_cast<LitByte*>(const_cast<char*>(data));
+        size_t rem = len;
+        while (rem > 0) {
+            LitUInt chunk = static_cast<LitUInt>(std::min<size_t>(rem, 1U << 24));
+            ds_.avail_in = chunk;
+            rem -= chunk;
+            while (ds_.avail_in > 0) {
+                ds_.next_out = out_buf_.data();
+                ds_.avail_out = static_cast<LitUInt>(out_buf_.size());
+                int ret = lit_deflate(&ds_, Z_NO_FLUSH);
+                if (ret == Z_STREAM_ERROR) return false;
+                size_t have = out_buf_.size() - ds_.avail_out;
+                if (have > 0 && std::fwrite(out_buf_.data(), 1, have, fp_) != have) return false;
+            }
+        }
+        return true;
+    }
+
+    bool close() {
+        if (!init_ && !fp_) return true;
+        bool ok = true;
+        if (init_) {
+            ds_.next_in = nullptr;
+            ds_.avail_in = 0;
+            while (true) {
+                ds_.next_out = out_buf_.data();
+                ds_.avail_out = static_cast<LitUInt>(out_buf_.size());
+                int ret = lit_deflate(&ds_, Z_FINISH);
+                if (ret == Z_STREAM_ERROR) { ok = false; break; }
+                size_t have = out_buf_.size() - ds_.avail_out;
+                if (have > 0 && std::fwrite(out_buf_.data(), 1, have, fp_) != have) { ok = false; break; }
+                if (ret == Z_STREAM_END) break;
+            }
+            if (lit_deflate_end(&ds_) != Z_OK) ok = false;
+            init_ = false;
+        }
+        if (fp_) {
+            if (ok && (std::fflush(fp_) != 0 || ::fsync(fileno(fp_)) != 0)) ok = false;
+            if (std::fclose(fp_) != 0) ok = false;
+            fp_ = nullptr;
+        }
+        return ok;
+    }
+
+    void abort_close() noexcept {
+        if (init_) { lit_deflate_end(&ds_); init_ = false; }
+        if (fp_) { std::fclose(fp_); fp_ = nullptr; }
+    }
+
+    bool is_open() const noexcept { return init_ && fp_ != nullptr; }
+
+private:
+    FILE* fp_ = nullptr;
+    bool init_ = false;
+    LitZStream ds_{};
+    std::vector<LitByte> out_buf_;
 };
 
 struct SeqRecord {
@@ -294,35 +412,33 @@ public:
 
     bool next(SeqRecord& rec, std::string& err) {
         rec.name.clear(); rec.seq.clear(); rec.qual.clear();
-        std::string line;
         if (mode_ == 0) {
             while (true) {
-                if (!lr_.getline(line, err)) return false;
-                if (!line.empty()) break;
+                if (!lr_.getline(line_, err)) return false;
+                if (!line_.empty()) break;
             }
-            if (line[0] == '@') mode_ = 1;
-            else if (line[0] == '>') mode_ = 2;
+            if (line_[0] == '@') mode_ = 1;
+            else if (line_[0] == '>') mode_ = 2;
             else { err = "expected FASTQ '@' or FASTA '>' header"; has_err_ = true; return false; }
-            pending_ = std::move(line);
+            pending_.swap(line_);
             has_pending_ = true;
         }
         if (mode_ == 1) {
-            if (has_pending_) { line = std::move(pending_); has_pending_ = false; }
+            if (has_pending_) { line_.swap(pending_); has_pending_ = false; }
             else {
                 while (true) {
-                    if (!lr_.getline(line, err)) return false;
-                    if (!line.empty()) break;
+                    if (!lr_.getline(line_, err)) return false;
+                    if (!line_.empty()) break;
                 }
             }
-            if (line.empty() || line[0] != '@') { err = "malformed FASTQ header"; has_err_ = true; return false; }
-            rec.name = line.substr(1);
+            if (line_.empty() || line_[0] != '@') { err = "malformed FASTQ header"; has_err_ = true; return false; }
+            rec.name.assign(line_.data() + 1, line_.size() - 1);
             if (!lr_.getline(rec.seq, err)) {
                 if (lr_.ok()) err = "truncated FASTQ record (missing seq)";
                 has_err_ = true;
                 return false;
             }
-            std::string plus;
-            if (!lr_.getline(plus, err) || plus.empty() || plus[0] != '+') {
+            if (!lr_.getline(plus_, err) || plus_.empty() || plus_[0] != '+') {
                 if (lr_.ok()) err = "malformed FASTQ separator (expected '+')";
                 has_err_ = true;
                 return false;
@@ -339,19 +455,19 @@ public:
             }
             return true;
         } else {
-            if (has_pending_) { line = std::move(pending_); has_pending_ = false; }
+            if (has_pending_) { line_.swap(pending_); has_pending_ = false; }
             else {
-                if (!lr_.getline(line, err)) return false;
+                if (!lr_.getline(line_, err)) return false;
             }
-            if (line.empty() || line[0] != '>') { err = "malformed FASTA header"; has_err_ = true; return false; }
-            rec.name = line.substr(1);
-            while (lr_.getline(line, err)) {
-                if (!line.empty() && line[0] == '>') {
-                    pending_ = std::move(line);
+            if (line_.empty() || line_[0] != '>') { err = "malformed FASTA header"; has_err_ = true; return false; }
+            rec.name.assign(line_.data() + 1, line_.size() - 1);
+            while (lr_.getline(line_, err)) {
+                if (!line_.empty() && line_[0] == '>') {
+                    pending_.swap(line_);
                     has_pending_ = true;
                     break;
                 }
-                rec.seq.append(line);
+                rec.seq.append(line_);
             }
             if (!lr_.ok()) { has_err_ = true; return false; }
             return true;
@@ -366,6 +482,8 @@ private:
     bool has_pending_ = false;
     bool has_err_ = false;
     std::string pending_;
+    std::string line_;
+    std::string plus_;
 };
 
 // SDUST-like canonical 3-mer Shannon/collision score: returns true if a read is low-complexity
@@ -374,31 +492,41 @@ private:
 inline bool is_low_complexity_seq(const std::string& seq) noexcept {
     const size_t n = seq.size();
     if (n < 16) return true;
+    static constexpr uint8_t LUT[256] = {
+        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+        4,0,4,1,4,4,4,2,4,4,4,4,4,4,4,4, 4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,
+        4,0,4,1,4,4,4,2,4,4,4,4,4,4,4,4, 4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,
+        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
+    };
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(seq.data());
     size_t valid = 0;
     uint32_t cnt1[4] = {0, 0, 0, 0};
     uint32_t cnt3[64] = {0};
-    int prev1 = -1, prev2 = -1;
+    uint32_t state = 0;
+    size_t run = 0;
     size_t n3 = 0;
     for (size_t i = 0; i < n; ++i) {
-        int b = base2bit(static_cast<unsigned char>(seq[i]));
-        if (b < 0) { prev1 = -1; prev2 = -1; continue; }
+        uint8_t b = LUT[p[i]];
+        if (b >= 4) { run = 0; continue; }
         ++valid;
         ++cnt1[b];
-        if (prev1 >= 0 && prev2 >= 0) {
-            ++cnt3[(prev2 << 4) | (prev1 << 2) | b];
+        state = ((state << 2) | b) & 63U;
+        if (++run >= 3) {
+            ++cnt3[state];
             ++n3;
         }
-        prev2 = prev1;
-        prev1 = b;
     }
     if (valid * 2 < n || n3 < 10) return true;
-    // Finite-sample unbiased 3-mer Simpson coincidence index: sum c*(c-1)/(n3*(n3-1)).
-    // Random DNA = 1/64 (0.0156); poly-A = 1.0; dinucleotide = 0.50; 6-mer repeat = 0.167.
-    double pairs = 0.0;
+    uint64_t pairs = 0;
     for (int i = 0; i < 64; ++i) {
-        pairs += static_cast<double>(cnt3[i]) * static_cast<double>(cnt3[i] > 0 ? cnt3[i] - 1 : 0);
+        uint64_t c = cnt3[i];
+        pairs += c * (c > 0 ? c - 1ULL : 0ULL);
     }
-    double simpson_u = pairs / (static_cast<double>(n3) * static_cast<double>(n3 - 1));
+    double simpson_u = static_cast<double>(pairs) / (static_cast<double>(n3) * static_cast<double>(n3 - 1));
     uint32_t max1 = std::max({cnt1[0], cnt1[1], cnt1[2], cnt1[3]});
     if (static_cast<double>(max1) / static_cast<double>(valid) > 0.85) return true;
     if (simpson_u > 0.14) return true;
