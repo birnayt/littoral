@@ -91,8 +91,16 @@ public:
         }
         uint64_t meta_len = 0;
         std::memcpy(&meta_len, base_ + sizeof(IDX_MAGIC), sizeof(meta_len));
-        uint64_t hdr_off = align_up(sizeof(IDX_MAGIC) + sizeof(uint64_t) + meta_len, 8ULL);
-        if (hdr_off + sizeof(IndexHeaderDisk) > size_) {
+        const uint64_t prefix_bytes = sizeof(IDX_MAGIC) + sizeof(uint64_t);
+        const uint64_t tail_bytes = sizeof(IndexHeaderDisk) + sizeof(IDX_END_MAGIC);
+        if (static_cast<uint64_t>(size_) < prefix_bytes + tail_bytes ||
+            meta_len > static_cast<uint64_t>(size_) - prefix_bytes - tail_bytes) {
+            err = "corrupt index metadata length";
+            close();
+            return false;
+        }
+        uint64_t hdr_off = align_up(prefix_bytes + meta_len, 8ULL);
+        if (hdr_off > static_cast<uint64_t>(size_) - tail_bytes) {
             err = "corrupt index metadata length";
             close();
             return false;
@@ -131,27 +139,30 @@ public:
             }
         }
 
-        auto check_range = [&](uint64_t off, uint64_t bytes, uint64_t align) -> bool {
+        auto check_range = [&](uint64_t off, uint64_t count, uint64_t elem_size, uint64_t align) -> bool {
             if ((off % align) != 0) return false;
-            if (off > size_ || bytes > size_ - off) return false;
+            const uint64_t sz = static_cast<uint64_t>(size_);
+            if (off > sz) return false;
+            if (elem_size > 0 && count > (sz - off) / elem_size) return false;
             return true;
         };
-        if (!check_range(hdr.off_genomes, hdr.n_genomes * sizeof(GenomeDisk), 8) ||
-            !check_range(hdr.off_species, hdr.n_species * sizeof(SpeciesDisk), 8) ||
-            !check_range(hdr.off_taxa, hdr.n_taxa * sizeof(TaxonDisk), 8) ||
-            !check_range(hdr.off_amr, hdr.n_amr * sizeof(AmrDisk), 8) ||
-            !check_range(hdr.off_str_pool, hdr.str_pool_bytes, 1) ||
-            !check_range(hdr.off_sketch_hashes, hdr.total_sketch_hashes * sizeof(uint32_t), 4) ||
-            !check_range(hdr.off_host_bloom, hdr.host_n_blocks * 64ULL, 64) ||
-            !check_range(hdr.off_prefix, (PREFIX_SIZE + 1ULL) * sizeof(uint32_t), 4) ||
-            !check_range(hdr.off_key_suf, hdr.n_keys * sizeof(uint32_t), 4) ||
-            !check_range(hdr.off_val, hdr.n_keys * sizeof(uint64_t), 8) ||
-            !check_range(hdr.off_overflow, hdr.n_overflow * sizeof(uint64_t), 8) ||
+        if ((hdr.has_host && (hdr.host_n_blocks == 0 || (hdr.host_n_blocks & (hdr.host_n_blocks - 1ULL)) != 0ULL)) ||
+            !check_range(hdr.off_genomes, hdr.n_genomes, sizeof(GenomeDisk), 8) ||
+            !check_range(hdr.off_species, hdr.n_species, sizeof(SpeciesDisk), 8) ||
+            !check_range(hdr.off_taxa, hdr.n_taxa, sizeof(TaxonDisk), 8) ||
+            !check_range(hdr.off_amr, hdr.n_amr, sizeof(AmrDisk), 8) ||
+            !check_range(hdr.off_str_pool, hdr.str_pool_bytes, 1, 1) ||
+            !check_range(hdr.off_sketch_hashes, hdr.total_sketch_hashes, sizeof(uint32_t), 4) ||
+            !check_range(hdr.off_host_bloom, hdr.host_n_blocks, 64ULL, 64) ||
+            !check_range(hdr.off_prefix, PREFIX_SIZE + 1ULL, sizeof(uint32_t), 4) ||
+            !check_range(hdr.off_key_suf, hdr.n_keys, sizeof(uint32_t), 4) ||
+            !check_range(hdr.off_val, hdr.n_keys, sizeof(uint64_t), 8) ||
+            !check_range(hdr.off_overflow, hdr.n_overflow, sizeof(uint64_t), 8) ||
             (hdr.has_amr && (
-                !check_range(hdr.off_amr_prefix, (AMR_PREFIX_SIZE + 1ULL) * sizeof(uint32_t), 4) ||
-                !check_range(hdr.off_amr_key_suf, hdr.n_amr_keys * sizeof(uint32_t), 4) ||
-                !check_range(hdr.off_amr_val, hdr.n_amr_keys * sizeof(uint64_t), 8) ||
-                !check_range(hdr.off_amr_overflow, hdr.n_amr_overflow * sizeof(uint64_t), 8)))) {
+                !check_range(hdr.off_amr_prefix, AMR_PREFIX_SIZE + 1ULL, sizeof(uint32_t), 4) ||
+                !check_range(hdr.off_amr_key_suf, hdr.n_amr_keys, sizeof(uint32_t), 4) ||
+                !check_range(hdr.off_amr_val, hdr.n_amr_keys, sizeof(uint64_t), 8) ||
+                !check_range(hdr.off_amr_overflow, hdr.n_amr_overflow, sizeof(uint64_t), 8)))) {
             err = "corrupt index section offsets";
             close();
             return false;
@@ -203,7 +214,9 @@ public:
     }
 
     std::string_view get_str(uint32_t off, uint32_t len) const noexcept {
-        if (off + len > hdr.str_pool_bytes) return {};
+        const uint64_t uoff = static_cast<uint64_t>(off);
+        const uint64_t ulen = static_cast<uint64_t>(len);
+        if (uoff > hdr.str_pool_bytes || ulen > hdr.str_pool_bytes - uoff) return {};
         return std::string_view(str_pool + off, len);
     }
 
@@ -414,26 +427,36 @@ inline int build_index(const BuildConfig& cfg) {
                 return lit::EXIT_INPUT_ERR;
             }
         }
+        const size_t i_gid = cmap["genome_id"];
+        const size_t i_path = cmap["path"];
+        const size_t i_tid = cmap["taxid"];
+        const size_t i_sp = cmap["species_taxid"];
+        const size_t i_gen = cmap["genus_taxid"];
+        const size_t i_fam = cmap["family_taxid"];
+        const size_t i_grp = cmap["group"];
+        const size_t i_bp = cmap["genome_bp"];
+        const size_t i_org = cmap["organism_name"];
+        const size_t max_col = std::max({i_gid, i_path, i_tid, i_sp, i_gen, i_fam, i_grp, i_bp, i_org});
         while (lr.getline(line, err)) {
             if (line.empty()) continue;
             auto cols = lit::split_tab(line);
-            if (cols.size() < 9) {
+            if (cols.size() <= max_col) {
                 std::cerr << "error: malformed manifest row\n";
                 return lit::EXIT_INPUT_ERR;
             }
             detail::ManifestRow mr;
-            mr.genome_id = cols[cmap["genome_id"]];
-            mr.path = cols[cmap["path"]];
-            if (!detail::parse_u64(cols[cmap["taxid"]], mr.taxid) ||
-                !detail::parse_u64(cols[cmap["species_taxid"]], mr.species_taxid) ||
-                !detail::parse_u64(cols[cmap["genus_taxid"]], mr.genus_taxid) ||
-                !detail::parse_u64(cols[cmap["family_taxid"]], mr.family_taxid) ||
-                !detail::parse_u64(cols[cmap["genome_bp"]], mr.genome_bp)) {
+            mr.genome_id = cols[i_gid];
+            mr.path = cols[i_path];
+            if (!detail::parse_u64(cols[i_tid], mr.taxid) ||
+                !detail::parse_u64(cols[i_sp], mr.species_taxid) ||
+                !detail::parse_u64(cols[i_gen], mr.genus_taxid) ||
+                !detail::parse_u64(cols[i_fam], mr.family_taxid) ||
+                !detail::parse_u64(cols[i_bp], mr.genome_bp)) {
                 std::cerr << "error: invalid integer in manifest for " << mr.genome_id << "\n";
                 return lit::EXIT_INPUT_ERR;
             }
-            mr.group = cols[cmap["group"]];
-            mr.organism_name = cols[cmap["organism_name"]];
+            mr.group = cols[i_grp];
+            mr.organism_name = cols[i_org];
             if (mr.species_taxid == 0) mr.species_taxid = mr.taxid;
             rows.push_back(std::move(mr));
         }
