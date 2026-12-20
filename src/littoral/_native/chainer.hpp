@@ -562,7 +562,9 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                                     const std::vector<uint8_t>* h2 = nullptr,
                                     const std::vector<uint32_t>* tb2 = nullptr,
                                     std::vector<uint32_t>* hit_mark = nullptr,
-                                    uint32_t* hit_gen = nullptr) {
+                                    uint32_t* hit_gen = nullptr,
+                                    uint32_t read_len1 = 0,
+                                    uint32_t read_len2 = 0) {
     out_targets.clear();
     out_decoys.clear();
     out_sketches.clear();
@@ -833,6 +835,38 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
             const uint32_t* ptr = (rc.tb_len > 0) ? (tb->data() + rc.tb_begin) : nullptr;
             return count_ooa_lazy(sv, hv, dense, ptr, rc.tb_len, *hit_mark, *hit_gen);
         };
+        // Project a chain onto full read coordinates on the reference when read lengths are known;
+        // otherwise fall back to the anchored chain extent with a K_MER margin.
+        auto chain_ref_span = [&](const ReadChain& rc, int mate, bool& projected) noexcept -> std::pair<int64_t, int64_t> {
+            const uint32_t rlen = (mate == 0) ? read_len1 : read_len2;
+            const auto& sv = (mate == 0) ? *s1 : sv2;
+            const auto* tb = (mate == 0) ? tb1 : tb2;
+            if (rlen >= static_cast<uint32_t>(K_MER) && rc.has_tb && tb != nullptr
+                && rc.tb_len > 0 && rc.tb_len == rc.n_seeds) {
+                const uint32_t max_q_m = rlen - static_cast<uint32_t>(K_MER);
+                // Traceback is pushed from best_idx (largest dir_q) back to chain start (smallest dir_q).
+                const uint32_t si_first = (*tb)[rc.tb_begin + rc.tb_len - 1];
+                const uint32_t si_last = (*tb)[rc.tb_begin];
+                if (si_first < sv.size() && si_last < sv.size()
+                    && sv[si_first].pos <= max_q_m && sv[si_last].pos <= max_q_m) {
+                    const uint32_t dq_first = (rc.orient == 0) ? sv[si_first].pos : (max_q_m - sv[si_first].pos);
+                    const uint32_t dq_last = (rc.orient == 0) ? sv[si_last].pos : (max_q_m - sv[si_last].pos);
+                    const int64_t rbeg = static_cast<int64_t>(rc.ref_start) - static_cast<int64_t>(dq_first);
+                    const int64_t rend = static_cast<int64_t>(rc.ref_end) + static_cast<int64_t>(max_q_m - dq_last);
+                    projected = true;
+                    return {rbeg, rend};
+                }
+            }
+            projected = false;
+            return {static_cast<int64_t>(rc.ref_start), static_cast<int64_t>(rc.ref_end)};
+        };
+        auto mates_overlap = [&](const ReadChain& a, int ma, const ReadChain& b, int mb) noexcept -> bool {
+            bool pa = false, pb = false;
+            auto sa = chain_ref_span(a, ma, pa);
+            auto sb = chain_ref_span(b, mb, pb);
+            const int64_t pad = (pa && pb) ? 0 : static_cast<int64_t>(K_MER);
+            return (sa.first < sb.second + pad) && (sb.first < sa.second + pad);
+        };
         for (auto& fh : out_targets) {
             if (fh.q_dll > 2) break;
             if (fh.is_decoy) continue;
@@ -842,12 +876,18 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                 const ReadChain& conc2 = c2[fh.c2_idx];
                 ChainOoa o1 = eval_ooa(conc1, 0, dense);
                 ChainOoa o2 = eval_ooa(conc2, 1, dense);
+                // Keep 2+1 / 2+2 on anchored-extent overlap because switching them without an insert-size
+                // model for overlapping unmapped 2+0 mates removes error cancellation and lowers 88-95% ANI
+                // on short inserts; use projected full-read overlap for 1+1 where anchors are 1 k-mer wide.
                 bool mates_ov = (conc1.ref_start < conc2.ref_end + static_cast<uint32_t>(K_MER))
                              && (conc2.ref_start < conc1.ref_end + static_cast<uint32_t>(K_MER));
                 if (conc1.n_seeds == 1 && conc2.n_seeds == 1) {
                     // Symmetrized (R1->R2) + (R2->R1) stopping-time weight is 1x per non-overlapping (1,1) pair;
-                    // skip overlapping (1,1) pairs so shared syncmers/regions are not double-counted.
-                    if (!mates_ov) {
+                    // explicitly zero overlapping (1,1) pairs so shared syncmers/regions are not double-counted.
+                    if (mates_overlap(conc1, 0, conc2, 1)) {
+                        fh.ani_y4 = 0U;
+                        fh.ani_e4 = 0U;
+                    } else {
                         fh.ani_y4 = o1.ooa1_y2 + o2.ooa1_y2;
                         fh.ani_e4 = o1.ooa1_e2 + o2.ooa1_e2;
                     }
@@ -890,9 +930,19 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                         const ReadChain& other = pick_is_r1 ? c2[other_i] : c1[other_i];
                         ChainOoa oo = eval_ooa(other, pick_is_r1 ? 1 : 0, dense);
                         if (oo.all_e2 > 0) {
-                            if (other.n_seeds == 1) {
-                                fh.ani_y4 = (op.ooa2_y2 + oo.all_y2) + op.ooa1_y2;
-                                fh.ani_e4 = (op.ooa2_e2 + oo.all_e2) + op.ooa1_e2;
+                            bool mates_ov = mates_overlap(pick, pick_is_r1 ? 0 : 1, other, pick_is_r1 ? 1 : 0);
+                            if (mates_ov) {
+                                if (other.n_seeds == 1) {
+                                    fh.ani_y4 = 2U * op.ooa2_y2;
+                                    fh.ani_e4 = 2U * op.ooa2_e2;
+                                } else {
+                                    fh.ani_y4 = 2U * (op.ooa2_y2 + oo.ooa2_y2);
+                                    fh.ani_e4 = 2U * (op.ooa2_e2 + oo.ooa2_e2);
+                                }
+                            } else if (other.n_seeds == 1) {
+                                // Non-concordant 1+1 does not trigger discovery, so mate-first still stops at pick's 2nd seed.
+                                fh.ani_y4 = 2U * op.ooa2_y2 + oo.all_y2;
+                                fh.ani_e4 = 2U * op.ooa2_e2 + oo.all_e2;
                             } else {
                                 fh.ani_y4 = (op.ooa2_y2 + oo.all_y2) + (oo.ooa2_y2 + op.all_y2);
                                 fh.ani_e4 = (op.ooa2_e2 + oo.all_e2) + (oo.ooa2_e2 + op.all_e2);
