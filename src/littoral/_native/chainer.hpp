@@ -97,7 +97,7 @@ inline bool chain_better(const ReadChain& a, const ReadChain& b) noexcept {
 
 // Run bounded-bandwidth collinear DP over sorted anchors of one read.
 // Emits at most 1 best chain per (is_decoy, entity_id, orient), sorted by (entity_key, orient).
-// Also saves traceback sketch-hit hashes when entity is a target and hash <= ani_sketch_thresh.
+// Also saves traceback sketch-hit hashes when entity is a target and (hash >> key_shift) <= (ani_sketch_thresh >> key_shift).
 
 inline uint32_t count_uncond_disjoint2(const std::vector<Syncmer>& syncs,
                                        const std::vector<uint8_t>& is_host,
@@ -337,7 +337,7 @@ inline void chain_read_anchors(ChainScratch& sc,
         rc.anchor_end_idx = static_cast<uint32_t>(sc.sketch_pool.size());
 
         if (ani_thresh != nullptr && !is_decoy && eid < n_targets && rc.n_seeds >= 1) {
-            uint64_t ath = ani_thresh[eid];
+            uint64_t ath_key = ani_thresh[eid] >> key_shift;
             rc.has_tb = (is_dense_entity != nullptr) ? 1 : 0;
             rc.tb_begin = static_cast<uint32_t>(sc.tb_sync_idx.size());
             int32_t cur = static_cast<int32_t>(best_idx);
@@ -346,7 +346,7 @@ inline void chain_read_anchors(ChainScratch& sc,
                 if (si != UINT16_MAX && si < syncs.size()) {
                     if (rc.has_tb) sc.tb_sync_idx.push_back(si);
                     uint64_t h = syncs[si].hash;
-                    if (h <= ath) {
+                    if ((h >> key_shift) <= ath_key) {
                         uint32_t suf = static_cast<uint32_t>((h >> key_shift) & 0xFFFFFFFFULL);
                         sc.sketch_pool.push_back(suf);
                     }
