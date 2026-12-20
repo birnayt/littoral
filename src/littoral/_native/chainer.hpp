@@ -7,6 +7,8 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "types.hpp"
@@ -551,6 +553,30 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
     size_t i1 = 0, i2 = 0;
     const size_t n1 = c1.size(), n2 = c2.size();
 
+    // Lazily computed per-mate post-mask syncmer content signature for canonical tie-breaking.
+    auto read_content_sig = [](const std::vector<Syncmer>* sv,
+                               const std::vector<uint8_t>* hv) noexcept {
+        uint32_t n_syn = sv ? static_cast<uint32_t>(sv->size()) : 0U;
+        uint64_t h_acc = 0x9e3779b97f4a7c15ULL;
+        if (sv) {
+            const size_t hsz = hv ? hv->size() : 0U;
+            for (size_t u = 0; u < sv->size(); ++u) {
+                if (u < hsz && (*hv)[u]) continue;
+                h_acc = lit::splitmix64(h_acc ^ (*sv)[u].hash ^ (static_cast<uint64_t>((*sv)[u].pos) << 32));
+            }
+        }
+        return std::make_pair(n_syn, h_acc);
+    };
+    bool sig_ready = false;
+    std::pair<uint32_t, uint64_t> sig1{0U, 0ULL}, sig2{0U, 0ULL};
+    auto ensure_sigs = [&]() noexcept {
+        if (!sig_ready) {
+            sig1 = read_content_sig(s1, h1);
+            sig2 = read_content_sig(s2, h2);
+            sig_ready = true;
+        }
+    };
+
     while (i1 < n1 || i2 < n2) {
         uint32_t ek = UINT32_MAX;
         if (i1 < n1) ek = std::min(ek, c1[i1].entity_key);
@@ -576,13 +602,32 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
         int32_t conc1_i = -1, conc2_i = -1;
         int32_t conc_score = -1;
         if (is_pe && best1_i >= 0 && best2_i >= 0) {
+            auto conc_tie_key = [&](const ReadChain& x, const ReadChain& y) noexcept {
+                ensure_sigs();
+                const bool x_is_fwd = (x.orient == 0);
+                const ReadChain& fwd = x_is_fwd ? x : y;
+                const ReadChain& rev = x_is_fwd ? y : x;
+                const auto& fwd_sig = x_is_fwd ? sig1 : sig2;
+                const auto& rev_sig = x_is_fwd ? sig2 : sig1;
+                return std::make_tuple(
+                    std::min(x.ref_start, y.ref_start),
+                    std::max(x.ref_end, y.ref_end),
+                    fwd.ref_start, fwd.ref_end,
+                    rev.ref_start, rev.ref_end,
+                    UINT32_MAX - fwd.n_seeds, UINT32_MAX - rev.n_seeds,
+                    UINT32_MAX - fwd.q_span, UINT32_MAX - rev.q_span,
+                    static_cast<uint16_t>(UINT16_MAX - fwd.pad2), static_cast<uint16_t>(UINT16_MAX - rev.pad2),
+                    fwd_sig.first, fwd_sig.second,
+                    rev_sig.first, rev_sig.second
+                );
+            };
             for (size_t a = i1; a < e1; ++a) {
                 for (size_t b = i2; b < e2; ++b) {
                     if (is_concordant_fr(c1[a], c2[b])) {
                         int32_t sc = c1[a].score + c2[b].score + K_MER;
-                        uint32_t rs = std::min(c1[a].ref_start, c2[b].ref_start);
-                        uint32_t prev_rs = (conc1_i >= 0) ? std::min(c1[conc1_i].ref_start, c2[conc2_i].ref_start) : UINT32_MAX;
-                        if (sc > conc_score || (sc == conc_score && rs < prev_rs)) {
+                        bool better = (conc1_i < 0) || (sc > conc_score)
+                            || (sc == conc_score && conc_tie_key(c1[a], c2[b]) < conc_tie_key(c1[conc1_i], c2[conc2_i]));
+                        if (better) {
                             conc_score = sc;
                             conc1_i = static_cast<int32_t>(a);
                             conc2_i = static_cast<int32_t>(b);
@@ -633,8 +678,27 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
             int32_t pick_i = -1;
             bool pick_is_r1 = true;
             if (best1_i >= 0 && best2_i >= 0) {
-                if (chain_better(c2[best2_i], c1[best1_i])) { pick_i = best2_i; pick_is_r1 = false; }
-                else { pick_i = best1_i; pick_is_r1 = true; }
+                if (chain_better(c2[best2_i], c1[best1_i])) {
+                    pick_i = best2_i;
+                    pick_is_r1 = false;
+                } else if (chain_better(c1[best1_i], c2[best2_i])) {
+                    pick_i = best1_i;
+                    pick_is_r1 = true;
+                } else {
+                    // Canonical, mate-swap-invariant tie-breaker when both mates tie on chain_better.
+                    ensure_sigs();
+                    auto mate_tie_key = [](const ReadChain& c,
+                                           const std::pair<uint32_t, uint64_t>& sig) noexcept {
+                        return std::make_tuple(c.orient, c.start_bin, c.end_bin, c.pad2, sig.first, sig.second);
+                    };
+                    if (mate_tie_key(c2[best2_i], sig2) > mate_tie_key(c1[best1_i], sig1)) {
+                        pick_i = best2_i;
+                        pick_is_r1 = false;
+                    } else {
+                        pick_i = best1_i;
+                        pick_is_r1 = true;
+                    }
+                }
             } else if (best1_i >= 0) { pick_i = best1_i; pick_is_r1 = true; }
             else if (best2_i >= 0) { pick_i = best2_i; pick_is_r1 = false; }
 
