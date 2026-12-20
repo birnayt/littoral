@@ -524,7 +524,7 @@ inline int build_index(const BuildConfig& cfg) {
                 std::cerr << "error: cannot stat host FASTA: " << hp << "\n";
                 return lit::EXIT_INPUT_ERR;
             }
-            est_bp += static_cast<uint64_t>(st.st_size) * (lit::ends_with(hp, ".gz") ? 4ULL : 1ULL);
+            est_bp += static_cast<uint64_t>(st.st_size) * (lit::ends_with_ci(hp, ".gz") ? 4ULL : 1ULL);
         }
         uint64_t est_seeds = std::max<uint64_t>(1ULL << 16, est_bp / static_cast<uint64_t>(W_SYN));
         // Cap at 512 MiB (2^32 bits = 2^23 blocks of 64 bytes).
