@@ -165,9 +165,9 @@ inline double get_peak_rss_mb() noexcept {
     #endif
 }
 
-inline bool write_fq_gz(lit::StrictGzWriter& gz, const lit::SeqRecord& rec, std::string& buf) {
+inline bool write_fq_gz(lit::StrictGzWriter& gz, const lit::SeqRecord& rec, bool as_fastq, std::string& buf) {
     buf.clear();
-    if (!rec.qual.empty()) {
+    if (as_fastq || !rec.qual.empty()) {
         buf.reserve(rec.name.size() + rec.seq.size() + rec.qual.size() + 6);
         buf.push_back('@');
         buf.append(rec.name);
@@ -391,6 +391,8 @@ inline int profile_reads(const ProfileConfig& cfg) {
         size_t got2 = 0;
         bool ok1 = true;
         bool ok2 = true;
+        bool is_fq1 = false;
+        bool is_fq2 = false;
         std::string err1;
         std::string err2;
     };
@@ -410,9 +412,11 @@ inline int profile_reads(const ProfileConfig& cfg) {
             std::thread t2([&]() {
                 while (dst.got2 < batch_cap && sr2.next(dst.b2[dst.got2], dst.err2)) ++dst.got2;
                 dst.ok2 = sr2.ok();
+                dst.is_fq2 = sr2.is_fastq();
             });
             while (dst.got1 < batch_cap && sr1.next(dst.b1[dst.got1], dst.err1)) ++dst.got1;
             dst.ok1 = sr1.ok();
+            dst.is_fq1 = sr1.is_fastq();
             t2.join();
         } else {
             size_t bb = 0;
@@ -421,9 +425,11 @@ inline int profile_reads(const ProfileConfig& cfg) {
                 ++dst.got1;
             }
             dst.ok1 = sr1.ok();
+            dst.is_fq1 = sr1.is_fastq();
             if (is_pe) {
                 while (dst.got2 < batch_cap && sr2.next(dst.b2[dst.got2], dst.err2)) ++dst.got2;
                 dst.ok2 = sr2.ok();
+                dst.is_fq2 = sr2.is_fastq();
             }
         }
     };
@@ -782,7 +788,7 @@ inline int profile_reads(const ProfileConfig& cfg) {
             } else {
                 ++n_reads_uncls;
                 if (gz_uncls.is_open()) {
-                    if (!pdetail::write_fq_gz(gz_uncls, b1[i], uncls_line_buf) || (is_pe && !pdetail::write_fq_gz(gz_uncls, b2[i], uncls_line_buf))) {
+                    if (!pdetail::write_fq_gz(gz_uncls, b1[i], rb.is_fq1, uncls_line_buf) || (is_pe && !pdetail::write_fq_gz(gz_uncls, b2[i], rb.is_fq2, uncls_line_buf))) {
                         cleanup_opt();
                         std::cerr << "error writing unclassified.fastq.gz\n";
                         return lit::EXIT_INPUT_ERR;
