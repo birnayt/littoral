@@ -543,6 +543,87 @@ inline double compute_rel_ll(uint32_t n_hit, uint32_t n_elig, double p_best, dou
     return scale * (n * std::log(pb / p_hat) + (e - n) * std::log((1.0 - pb) / (1.0 - p_hat)));
 }
 
+inline bool verify_fr_overlap_delta(const char* seq1, size_t n1,
+                                   const char* seq2, size_t n2,
+                                   int64_t delta) noexcept {
+    static constexpr uint8_t BASE_LUT[256] = {
+        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+        4,0,4,1,4,4,4,2,4,4,4,4,4,4,4,4, 4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,
+        4,0,4,1,4,4,4,2,4,4,4,4,4,4,4,4, 4,4,4,4,3,4,4,4,4,4,4,4,4,4,4,4,
+        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+        4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4, 4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
+    };
+    // Exact one-sided LLR for same-molecule FR overlap (p_match=0.95 vs random DNA 0.25, LR >= 1e8).
+    static constexpr double LLR_MATCH = 1.3350010667323402;    // ln(0.95 / 0.25)
+    static constexpr double LLR_MISMATCH = -2.70805020110221;  // ln(0.05 / 0.75)
+    static constexpr double LLR_DIFF = LLR_MATCH - LLR_MISMATCH;
+    static constexpr double LLR_THRESH = 18.420680743952367;   // ln(1e8)
+    const int64_t ov_beg = std::max<int64_t>(0, delta);
+    const int64_t ov_end = std::min<int64_t>(static_cast<int64_t>(n1), delta + static_cast<int64_t>(n2));
+    const int64_t ov = ov_end - ov_beg;
+    if (ov < static_cast<int64_t>(K_MER)) return false;
+    const double max_mm_raw = (static_cast<double>(ov) * LLR_MATCH - LLR_THRESH) / LLR_DIFF;
+    if (max_mm_raw < 0.0) return false;
+    const int64_t max_mm_exit = static_cast<int64_t>(std::floor(max_mm_raw)) + 1;
+    int64_t valid = 0, mm = 0;
+    for (int64_t k = 0; k < ov; ++k) {
+        uint8_t a = BASE_LUT[static_cast<unsigned char>(seq1[ov_beg + k])];
+        int64_t j2 = static_cast<int64_t>(n2) - 1 - (ov_beg - delta + k);
+        uint8_t b = BASE_LUT[static_cast<unsigned char>(seq2[j2])];
+        if (a < 4U && b < 4U) {
+            ++valid;
+            if (a != static_cast<uint8_t>(3U - b)) {
+                if (++mm > max_mm_exit) return false;
+            }
+        }
+    }
+    return (valid >= static_cast<int64_t>(K_MER))
+        && (static_cast<double>(valid) * LLR_MATCH - static_cast<double>(mm) * LLR_DIFF >= LLR_THRESH);
+}
+
+// Symmetric (R1/R2-swap-invariant) check for whether paired-end reads overlap in FR orientation by >= K_MER.
+inline bool reads_overlap_fr(const std::vector<Syncmer>& s1, uint32_t read_len1, const char* seq1,
+                             const std::vector<Syncmer>& s2, uint32_t read_len2, const char* seq2) noexcept {
+    if (read_len1 < static_cast<uint32_t>(K_MER) || read_len2 < static_cast<uint32_t>(K_MER)) return false;
+    const int64_t n1 = static_cast<int64_t>(read_len1);
+    const int64_t n2 = static_cast<int64_t>(read_len2);
+    const int64_t kmer = static_cast<int64_t>(K_MER);
+    const int64_t sum_max = n1 + n2 - 2 * kmer;
+    const bool have_seq = (seq1 != nullptr && seq2 != nullptr);
+    if (!s1.empty() && !s2.empty() && s1.size() <= 16384U / s2.size()) {
+        for (const auto& a : s1) {
+            for (const auto& b : s2) {
+                if (a.hash == b.hash && a.is_rev != b.is_rev) {
+                    int64_t pos_sum = static_cast<int64_t>(a.pos) + static_cast<int64_t>(b.pos);
+                    if (pos_sum >= 0 && pos_sum <= sum_max) {
+                        if (!have_seq) return true;
+                        int64_t delta = pos_sum - (n2 - kmer);
+                        if (verify_fr_overlap_delta(seq1, static_cast<size_t>(n1), seq2, static_cast<size_t>(n2), delta)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (!have_seq || n1 > 1024 || n2 > 1024) return false;
+    // Check inward overlaps (delta >= 0) first, then read-through/contained overlaps (delta < 0).
+    for (int64_t delta = 0; delta <= n1 - kmer; ++delta) {
+        if (verify_fr_overlap_delta(seq1, static_cast<size_t>(n1), seq2, static_cast<size_t>(n2), delta)) {
+            return true;
+        }
+    }
+    for (int64_t delta = -1; delta >= kmer - n2; --delta) {
+        if (verify_fr_overlap_delta(seq1, static_cast<size_t>(n1), seq2, static_cast<size_t>(n2), delta)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Merge R1 (and optional R2) chains into separate filtered target & decoy FragHit lists.
 inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                                     const std::vector<uint32_t>& sk1,
@@ -564,7 +645,9 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                                     std::vector<uint32_t>* hit_mark = nullptr,
                                     uint32_t* hit_gen = nullptr,
                                     uint32_t read_len1 = 0,
-                                    uint32_t read_len2 = 0) {
+                                    uint32_t read_len2 = 0,
+                                    const char* seq1 = nullptr,
+                                    const char* seq2 = nullptr) {
     out_targets.clear();
     out_decoys.clear();
     out_sketches.clear();
@@ -832,6 +915,9 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
             const auto& hv = (mate == 0) ? hv1 : hv2;
             const auto* tb = (mate == 0) ? tb1 : tb2;
             if (!tb) return ChainOoa{};
+            if (rc.tb_len > 0 && (rc.tb_begin > tb->size() || rc.tb_len > tb->size() - rc.tb_begin)) {
+                return ChainOoa{};
+            }
             const uint32_t* ptr = (rc.tb_len > 0) ? (tb->data() + rc.tb_begin) : nullptr;
             return count_ooa_lazy(sv, hv, dense, ptr, rc.tb_len, *hit_mark, *hit_gen);
         };
@@ -842,7 +928,8 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
             const auto& sv = (mate == 0) ? *s1 : sv2;
             const auto* tb = (mate == 0) ? tb1 : tb2;
             if (rlen >= static_cast<uint32_t>(K_MER) && rc.has_tb && tb != nullptr
-                && rc.tb_len > 0 && rc.tb_len == rc.n_seeds) {
+                && rc.tb_len > 0 && rc.tb_len == rc.n_seeds
+                && rc.tb_begin <= tb->size() && rc.tb_len <= tb->size() - rc.tb_begin) {
                 const uint32_t max_q_m = rlen - static_cast<uint32_t>(K_MER);
                 // Traceback is pushed from best_idx (largest dir_q) back to chain start (smallest dir_q).
                 const uint32_t si_first = (*tb)[rc.tb_begin + rc.tb_len - 1];
@@ -864,8 +951,22 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
             bool pa = false, pb = false;
             auto sa = chain_ref_span(a, ma, pa);
             auto sb = chain_ref_span(b, mb, pb);
-            const int64_t pad = (pa && pb) ? 0 : static_cast<int64_t>(K_MER);
+            if (pa && pb) {
+                // Two mates can share a K_MER-length syncmer iff their projected spans overlap by >= K_MER.
+                return (sa.first + static_cast<int64_t>(K_MER) <= sb.second)
+                    && (sb.first + static_cast<int64_t>(K_MER) <= sa.second);
+            }
+            const int64_t pad = static_cast<int64_t>(K_MER);
             return (sa.first < sb.second + pad) && (sb.first < sa.second + pad);
+        };
+        bool fr_ov_ready = false;
+        bool fr_ov_cached = false;
+        auto pair_overlaps_fr = [&]() noexcept -> bool {
+            if (!fr_ov_ready) {
+                fr_ov_cached = is_pe && reads_overlap_fr(*s1, read_len1, seq1, sv2, read_len2, seq2);
+                fr_ov_ready = true;
+            }
+            return fr_ov_cached;
         };
         for (auto& fh : out_targets) {
             if (fh.q_dll > 2) break;
@@ -876,15 +977,11 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                 const ReadChain& conc2 = c2[fh.c2_idx];
                 ChainOoa o1 = eval_ooa(conc1, 0, dense);
                 ChainOoa o2 = eval_ooa(conc2, 1, dense);
-                // Keep 2+1 / 2+2 on anchored-extent overlap because switching them without an insert-size
-                // model for overlapping unmapped 2+0 mates removes error cancellation and lowers 88-95% ANI
-                // on short inserts; use projected full-read overlap for 1+1 where anchors are 1 k-mer wide.
-                bool mates_ov = (conc1.ref_start < conc2.ref_end + static_cast<uint32_t>(K_MER))
-                             && (conc2.ref_start < conc1.ref_end + static_cast<uint32_t>(K_MER));
+                bool mates_ov = mates_overlap(conc1, 0, conc2, 1);
                 if (conc1.n_seeds == 1 && conc2.n_seeds == 1) {
                     // Symmetrized (R1->R2) + (R2->R1) stopping-time weight is 1x per non-overlapping (1,1) pair;
                     // explicitly zero overlapping (1,1) pairs so shared syncmers/regions are not double-counted.
-                    if (mates_overlap(conc1, 0, conc2, 1)) {
+                    if (mates_ov) {
                         fh.ani_y4 = 0U;
                         fh.ani_e4 = 0U;
                     } else {
@@ -930,7 +1027,8 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                         const ReadChain& other = pick_is_r1 ? c2[other_i] : c1[other_i];
                         ChainOoa oo = eval_ooa(other, pick_is_r1 ? 1 : 0, dense);
                         if (oo.all_e2 > 0) {
-                            bool mates_ov = mates_overlap(pick, pick_is_r1 ? 0 : 1, other, pick_is_r1 ? 1 : 0);
+                            bool mates_ov = mates_overlap(pick, pick_is_r1 ? 0 : 1, other, pick_is_r1 ? 1 : 0)
+                                         || pair_overlaps_fr();
                             if (mates_ov) {
                                 if (other.n_seeds == 1) {
                                     fh.ani_y4 = 2U * op.ooa2_y2;
@@ -951,9 +1049,16 @@ inline void combine_fragment_chains(const std::vector<ReadChain>& c1,
                         }
                     }
                     if (!handled_other) {
-                        uint32_t oe2 = get_uncond(pick_is_r1 ? 1 : 0, dense);
-                        fh.ani_y4 = 2U * op.ooa2_y2;
-                        fh.ani_e4 = 2U * op.ooa2_e2 + oe2;
+                        if (pair_overlaps_fr()) {
+                            // Drop the unmapped mate when the reads overlap in FR by >= K_MER so 2+0 matches
+                            // the overlapping 2+1 and 2+2 conditioning uniformly.
+                            fh.ani_y4 = 2U * op.ooa2_y2;
+                            fh.ani_e4 = 2U * op.ooa2_e2;
+                        } else {
+                            uint32_t oe2 = get_uncond(pick_is_r1 ? 1 : 0, dense);
+                            fh.ani_y4 = 2U * op.ooa2_y2;
+                            fh.ani_e4 = 2U * op.ooa2_e2 + oe2;
+                        }
                     }
                 }
             }

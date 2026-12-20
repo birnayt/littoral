@@ -683,7 +683,9 @@ inline int profile_reads(const ProfileConfig& cfg) {
                                             &ts.s2[k], &ts.h2[k], &ts.cs2.tb_sync_idx,
                                             &ts.hit_mark, &ts.hit_gen,
                                             static_cast<uint32_t>(b1[i0 + k].seq.size()),
-                                            is_pe ? static_cast<uint32_t>(b2[i0 + k].seq.size()) : 0U);
+                                            is_pe ? static_cast<uint32_t>(b2[i0 + k].seq.size()) : 0U,
+                                            b1[i0 + k].seq.data(),
+                                            is_pe ? b2[i0 + k].seq.data() : nullptr);
                     // Resolve containment sketch-hit binary searches inside worker strictly for q_dll <= 2.
                     if (!ts.tmp_sk.empty()) {
                         for (const auto& h : sl.targets) {
