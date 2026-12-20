@@ -81,9 +81,16 @@ def test_uppercase_host_fa_gz_matches_lowercase_bloom_sizing(tmp_path: Path):
     # 8 Mb host exceeds the 1 MiB minimum Bloom floor so 4x gzip scaling changes n_blocks on main
     host = _make_seq(8_000_000, 42)
     (tmp_path / "g1.fa").write_text(f">g1\n{g1}\n")
-    with gzip.open(tmp_path / "host.fa.gz", "wt", compresslevel=1) as f:
+    # Keep lowercase and uppercase copies in separate directories so case-insensitive APFS (macOS) works.
+    lo_dir = tmp_path / "lo"
+    hi_dir = tmp_path / "hi"
+    lo_dir.mkdir()
+    hi_dir.mkdir()
+    host_lo = lo_dir / "host.fa.gz"
+    host_hi = hi_dir / "HOST.FA.GZ"
+    with gzip.open(host_lo, "wt", compresslevel=1) as f:
         f.write(f">h1\n{host}\n")
-    shutil.copyfile(tmp_path / "host.fa.gz", tmp_path / "HOST.FA.GZ")
+    shutil.copyfile(host_lo, host_hi)
     (tmp_path / "m.tsv").write_text(
         "genome_id\tpath\ttaxid\tspecies_taxid\tgenus_taxid\tfamily_taxid\tgroup\tgenome_bp\torganism_name\n"
         f"g1\t{tmp_path/'g1.fa'}\t1001\t1001\t100\t10\tbacteria\t{len(g1)}\tTest sp\n"
@@ -96,12 +103,12 @@ def test_uppercase_host_fa_gz_matches_lowercase_bloom_sizing(tmp_path: Path):
     idx_hi = tmp_path / "hi.lit"
     subprocess.run(
         [bin_p, "build", "--manifest", str(tmp_path / "m.tsv"), "--taxonomy", str(tmp_path / "t.tsv"),
-         "--host", str(tmp_path / "host.fa.gz"), "--out", str(idx_lo), "--threads", "4"],
+         "--host", str(host_lo), "--out", str(idx_lo), "--threads", "4"],
         check=True,
     )
     subprocess.run(
         [bin_p, "build", "--manifest", str(tmp_path / "m.tsv"), "--taxonomy", str(tmp_path / "t.tsv"),
-         "--host", str(tmp_path / "HOST.FA.GZ"), "--out", str(idx_hi), "--threads", "4"],
+         "--host", str(host_hi), "--out", str(idx_hi), "--threads", "4"],
         check=True,
     )
     assert idx_lo.read_bytes() == idx_hi.read_bytes()
