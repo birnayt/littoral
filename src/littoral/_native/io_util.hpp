@@ -486,6 +486,7 @@ public:
     }
 
     bool ok() const noexcept { return !has_err_ && lr_.ok(); }
+    bool is_fastq() const noexcept { return mode_ == 1; }
 
 private:
     StrictLineReader lr_;
