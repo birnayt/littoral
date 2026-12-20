@@ -527,7 +527,7 @@ inline AniDual estimate_ani_dual(uint64_t sum_y4, uint64_t sum_e4,
                 if (med >= 40U) {
                     double s_tot = static_cast<double>(nin + nhi);
                     double cont = std::clamp(s_tot / m_exp, 1e-6, 1.0);
-                    s_bulk_out = s_tot; lam_out = static_cast<double>(med);
+                    s_bulk_out = static_cast<double>(nin); lam_out = static_cast<double>(med);
                     ok = true;
                     return std::clamp(std::pow(cont, 1.0 / kd), 0.5, 1.0);
                 }
