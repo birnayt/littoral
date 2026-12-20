@@ -162,6 +162,17 @@ inline bool ends_with(const std::string& s, const std::string& suf) noexcept {
     return s.size() >= suf.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0;
 }
 
+inline bool ends_with_ci(const std::string& s, const std::string& suf) noexcept {
+    if (s.size() < suf.size()) return false;
+    const size_t off = s.size() - suf.size();
+    for (size_t i = 0; i < suf.size(); ++i) {
+        unsigned char a = static_cast<unsigned char>(s[off + i]);
+        unsigned char b = static_cast<unsigned char>(suf[i]);
+        if (std::tolower(a) != std::tolower(b)) return false;
+    }
+    return true;
+}
+
 // Strict line reader supporting plain and gzip (concatenated gzip members OK; truncated/corrupt gzip sets error!).
 class StrictLineReader {
 public:
@@ -188,7 +199,7 @@ public:
                 return false;
             }
             zs_init_ = true;
-        } else if (ends_with(path, ".gz")) {
+        } else if (ends_with_ci(path, ".gz")) {
             err = "file ends with .gz but lacks gzip header: " + path;
             close();
             return false;
